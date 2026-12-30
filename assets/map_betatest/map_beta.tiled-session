@@ -1,0 +1,72 @@
+{
+    "activeFile": "mapa_beta_test",
+    "expandedProjectPaths": [
+        "."
+    ],
+    "file.lastUsedOpenFilter": "Wszystkie pliki (*)",
+    "fileStates": {
+        "Meble.tsx": {
+            "dynamicWrapping": true,
+            "scaleInDock": 1,
+            "scaleInEditor": 1
+        },
+        "decale.tsx": {
+            "dynamicWrapping": false,
+            "scaleInDock": 1,
+            "scaleInEditor": 1
+        },
+        "main character.tsx": {
+            "dynamicWrapping": false,
+            "scaleInDock": 1,
+            "scaleInEditor": 1
+        },
+        "mapa_beta_test": {
+            "scale": 3,
+            "selectedLayer": 3,
+            "viewCenter": {
+                "x": 202.66666666666666,
+                "y": 42
+            }
+        },
+        "npcty.tsx": {
+            "dynamicWrapping": true,
+            "scaleInDock": 1,
+            "scaleInEditor": 1
+        },
+        "płytki podlogowe.tsx": {
+            "dynamicWrapping": false,
+            "scaleInDock": 1,
+            "scaleInEditor": 1
+        },
+        "płytki podłogowe.tsx": {
+            "dynamicWrapping": true,
+            "scaleInDock": 1,
+            "scaleInEditor": 1
+        }
+    },
+    "last.exportedFilePath": "/home/choinka/Dokumenty/house edge files/assets/map building",
+    "last.imagePath": "/home/choinka/Dokumenty/house edge files/assets/characters/main character",
+    "map.height": 15,
+    "map.lastUsedExportFilter": "JSON map files (*.tmj *.json)",
+    "map.lastUsedFormat": "tmx",
+    "map.width": 20,
+    "openFiles": [
+        "Meble.tsx",
+        "mapa_beta_test",
+        "npcty.tsx",
+        "main character.tsx",
+        "płytki podłogowe.tsx"
+    ],
+    "project": "map_beta.tiled-project",
+    "recentFiles": [
+        "Meble.tsx",
+        "płytki podłogowe.tsx",
+        "main character.tsx",
+        "npcty.tsx",
+        "mapa_beta_test",
+        "decale.tsx",
+        "płytki podlogowe.tsx"
+    ],
+    "tileset.lastUsedFormat": "tsx",
+    "tileset.type": 1
+}
