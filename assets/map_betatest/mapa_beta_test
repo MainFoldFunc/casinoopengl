@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="20" height="15" tilewidth="32" tileheight="32" infinite="0" nextlayerid="6" nextobjectid="44">
+ <editorsettings>
+  <export target="mapa_beta_test1" format="json"/>
+ </editorsettings>
+ <tileset firstgid="1" source="Meble.tsx"/>
+ <tileset firstgid="2" source="płytki podlogowe.tsx"/>
+ <tileset firstgid="3" source="płytki podłogowe.tsx"/>
+ <tileset firstgid="9" source="npcty.tsx"/>
+ <tileset firstgid="12" source="decale.tsx"/>
+ <tileset firstgid="30" source="main character.tsx"/>
+ <layer id="1" name="Warstwa Kafelków 1" width="20" height="15">
+  <data encoding="csv">
+6,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+6,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+2,2,2,2,2,2,2,2,8,2,2,2,2,2,2,7,2,2,2,2,
+2,2,7,2,2,5,5,2,2,2,2,8,2,2,2,2,2,2,2,2,
+2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+2,2,2,8,2,2,2,2,7,2,5,5,5,2,2,2,2,2,2,2,
+2,8,2,7,2,2,5,2,7,2,3,3,2,7,2,2,2,2,2,2,
+2,2,2,2,2,2,2,5,2,2,2,2,2,2,2,2,2,2,2,2,
+2,2,2,2,8,2,2,2,2,8,2,8,3,7,3,2,2,2,2,2,
+2,2,2,2,2,2,7,2,2,2,2,2,2,2,2,2,2,2,2,2,
+2,2,2,7,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+2,2,2,2,2,8,2,2,2,2,8,2,2,2,2,8,2,2,2,2,
+2,2,2,2,2,2,7,2,2,2,8,2,2,2,5,3,2,2,2,2,
+2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,
+2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2
+</data>
+ </layer>
+ <layer id="2" name="meble" width="20" height="15">
+  <data encoding="csv">
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+</data>
+ </layer>
+ <objectgroup id="4" name="npcty">
+  <object id="1" gid="11" x="350" y="74.3333" width="32" height="32"/>
+  <object id="2" gid="11" x="385.667" y="121" width="32" height="32"/>
+  <object id="3" gid="11" x="231.333" y="76" width="32" height="32"/>
+  <object id="4" gid="10" x="288.667" y="74.3333" width="32" height="32"/>
+  <object id="5" gid="10" x="384" y="177.333" width="32" height="32"/>
+  <object id="6" gid="9" x="218.333" y="123.333" width="32" height="32"/>
+  <object id="7" gid="9" x="386.333" y="77.3333" width="32" height="32"/>
+  <object id="8" gid="30" x="303.667" y="164.667" width="32" height="32"/>
+ </objectgroup>
+ <objectgroup id="5" name="decale">
+  <object id="9" gid="12" x="220.667" y="78" width="10" height="16" rotation="-90"/>
+  <object id="10" gid="12" x="422.667" y="143.333" width="10" height="16" rotation="-90"/>
+  <object id="11" gid="12" x="446" y="83.6667" width="10" height="16" rotation="-90"/>
+  <object id="12" gid="13" x="371.333" y="90" width="8" height="12"/>
+  <object id="13" gid="13" x="264.667" y="117.667" width="8" height="12"/>
+  <object id="14" gid="13" x="255.667" y="69" width="8" height="12"/>
+  <object id="15" gid="16" x="282.333" y="105.667" width="10" height="12"/>
+  <object id="16" gid="16" x="294" y="104.667" width="10" height="12"/>
+  <object id="17" gid="14" x="306" y="105.667" width="10" height="12"/>
+  <object id="18" gid="15" x="319.667" y="106.333" width="10" height="12"/>
+  <object id="19" gid="17" x="334.667" y="105.667" width="10" height="12"/>
+  <object id="20" gid="14" x="302.333" y="127.333" width="10" height="12"/>
+  <object id="21" gid="15" x="315.333" y="127.667" width="10" height="12"/>
+  <object id="22" gid="21" x="362.667" y="132.333" width="8" height="8"/>
+  <object id="23" gid="21" x="363.667" y="116" width="8" height="8"/>
+  <object id="24" gid="21" x="266" y="92.3333" width="8" height="8"/>
+  <object id="25" gid="20" x="344.667" y="92.6667" width="8" height="8"/>
+  <object id="26" gid="20" x="359" y="91" width="8" height="8"/>
+  <object id="27" gid="20" x="299.667" y="89" width="8" height="8"/>
+  <object id="28" gid="20" x="268.667" y="128.333" width="8" height="8"/>
+  <object id="29" gid="22" x="278.333" y="116.667" width="8" height="8"/>
+  <object id="30" gid="22" x="348" y="119.667" width="8" height="8"/>
+  <object id="31" gid="22" x="352.333" y="105.333" width="8" height="8"/>
+  <object id="32" gid="22" x="366" y="104.667" width="8" height="8"/>
+  <object id="33" gid="26" x="324.333" y="89.3333" width="7" height="7"/>
+  <object id="34" gid="26" x="283.667" y="89.6667" width="7" height="7"/>
+  <object id="35" gid="28" x="337.333" y="129.333" width="7" height="7"/>
+  <object id="36" gid="18" x="242" y="116" width="10" height="12"/>
+  <object id="37" gid="18" x="315.667" y="69.3333" width="10" height="12"/>
+  <object id="38" gid="18" x="348" y="69.3333" width="10" height="12"/>
+  <object id="39" gid="18" x="385" y="116" width="10" height="12"/>
+  <object id="40" gid="18" x="384" y="170.667" width="10" height="12"/>
+  <object id="41" gid="18" x="332" y="121" width="10" height="12"/>
+  <object id="42" gid="13" x="352" y="160.667" width="8" height="12" rotation="90"/>
+  <object id="43" gid="13" x="239" y="129" width="8" height="12" rotation="90"/>
+ </objectgroup>
+</map>
