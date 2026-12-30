@@ -2,7 +2,7 @@ CXX ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Isrc
 LDLIBS ?= -lglfw -lGL -lasound -lz -lpthread -lm
 
-TARGET := build/velvet-palms
+TARGET := build/app
 SRCS := $(wildcard src/*.cpp) $(wildcard src/game/*.cpp)
 OBJS := $(patsubst src/%.cpp,build/obj/%.o,$(SRCS))
 DEPS := $(OBJS:.o=.d)

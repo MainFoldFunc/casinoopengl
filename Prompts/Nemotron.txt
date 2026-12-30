@@ -1,0 +1,169 @@
+================================================================================
+BRIEFING DLA NASTĘPNEJ AI — PROJEKT „HOUSE EDGE”
+================================================================================
+Katalog: /home/lockin/Dev/casinoopengl
+Utworzone: 2026-12-30
+Autor briefingu: Nemotron (poprzednia sesja AI)
+
+Niniejszy dokument ma na celu szybkie wprowadzenie kolejnej AI w stan projektu,
+aby mogła kontynuować pracę bez konieczności odkrywania wszystkiego od zera.
+
+--------------------------------------------------------------------------------
+1. CO ZOSTAŁO ZROBIONE (podsumowanie)
+--------------------------------------------------------------------------------
+- Przeczytana specyfikacja z pliku Prompts/prompt 1.docx (GDD gry „House edge”:
+  taktyczno-imprezowy symulator szemranego kasyna, widok 2D z góry / 3/4, pixel art,
+  32x32 px siatka, GL_NEAREST, Linux/Windows OpenGL).
+- Złomowano poprzedni projekt: starsza gra to była gra w blackjacka (ekrany
+  Title / Lobby / Table, system zakładów, talii, zapisów). Usunięto całkowicie:
+    src/screen_title.cpp, src/screen_lobby.cpp, src/screen_blackjack.cpp,
+    src/game/blackjack.{cpp,h}, src/game/cards.{cpp,h}, src/game/save.h,
+    src/shots.{cpp,h}, src/selftest.{cpp,h}, src/flowtest.{cpp,h}.
+- Zaimplementowano nową grę zgodnie z GDD od kroku 1 do kroku 6 (patrz sekcja 4).
+- Zbudowano i uruchomiono projekt: make -> build/velvet-palms. Kompilacja
+  przebiega bez ostrzeżeń (-Wall -Wextra). Gra uruchamia się, wyświetla ekran
+  tytułowy, pozwala wejść w noc, poruszać graczem, wchodzić w interakcje, zbierać
+  prowizję, wywoływać ewakuację i przechodzić do ekranu „Dzień po”.
+- Skonwertowano kafelki podłogi z JPEG na PNG (wymagane przez minimalny ładownik
+  PNG, który nie obsługuje skali szarości):
+    assets/map_building_elements/floor_tile1-6.png
+
+--------------------------------------------------------------------------------
+2. ARCHITEKTURA I PLIKI ŹRÓDŁOWE (aktualny stan)
+--------------------------------------------------------------------------------
+src/main.cpp        — punkt wejścia, GLFW, okno, input, pętla główna, czyszczenie krawędzi inputu.
+src/app.h / src/app.cpp   — powłoka aplikacji: Renderer, Audio, Input, Sim; ekrany Title/Night/DayAfter,
+                      FX (cząsteczki, toasty, wyciszanie), przejścia fade, pomoc F1.
+src/sim.h / src/sim.cpp   — RDZEŃ GRY: mapa, gracz, goście AI, fazy płatności, mini-gra,
+                      alarm PSY, ewakuacja, ekran Dzień po, ścieżki kariery, ulepszenia.
+src/core.h          — narzędzia: Color, paleta, Rng (xorshift64*), Rect, clampf/lerpf/ease, fmtMoney.
+src/render.h / src/render.cpp — renderer OpenGL 3.3 core: 480x270 FBO, integer scaling,
+                      GL_NEAREST, texture atlasy, tekst, primitive.
+src/audio.h / src/audio.cpp   — dźwięk proceduralny (ALSA), SFX i pętla muzyki, bez plików zewnętrznych.
+src/png.h / src/png.cpp       — minimalny ładownik/zapisywacz PNG (tylko RGB/RGBA, nie interlaced).
+src/gl.h            — OpenGL + GLFW (brak zewnętrznego loadera).
+Makefile            — buduje build/velvet-palms; cele: all, run, selftest, shots, clean, assets.
+
+UWAGA: cele selftest/shots w Makefile nadal istnieją, ale ich źródła zostały usunięte —
+nie kompilują się. Jeśli kolejna AI chce je przywrócić, trzeba napisać nowe testy pod Sim.
+
+--------------------------------------------------------------------------------
+3. JAK DZIAŁA GRZA (mechanika wg GDD)
+--------------------------------------------------------------------------------
+3.1 Ekran Tytułowy
+- „HOUSE EDGE” — podgląd sprite'a gracza, instrukcja, ENTER startuje noc, ESC wyjście.
+
+3.2 Noc (ekran gry)
+- Czas gry: 20:00 → 04:00 (480 minut gry), przyspieszony względem czasu rzeczywistego.
+- Gracz porusza się WASD / strzałkami. Sprite 32x32 z animacją chodzenia (4 klatki).
+- Kamera podąża za graczem po mapie 26x18 kafelków (832x576 px świata).
+- Mapa: salon (środek, stół w centrum), kuchnia (lewa góra, bar), przedpokój/łazienka
+  (prawa góra), balkon (lewy dół), drzwi wejściowe / wyjście ewakuacyjne (prawy dół).
+- Sciany i stół mają kolizję.
+
+- Goście (10 osób): atrybuty 0-100 (Opór, Upojenie, Ego, Zaufanie, Gotówka, Limit bankowy).
+  Chodzą po mapie, siadają przy stole, piją w barze, uciekają podczas alarmu.
+
+- Interakcja (E) w pobliżu gościa otwiera menu KONTAKT:
+    1. NAPOJ (darmowy strzał) — koszt $5, zwiększa upojenie, obniża opór, zwiększa zaufanie.
+    2. ZAPROPOZUJ GRĘ — mini-gra „wyższa karta” (2-14 vs gość). Wygrana = kasa + prowizja
+       dla domu, przegrana = kasa idzie do gościa. Runda trwa ~1s, potem odkrycie kart.
+    3. ODEJDZ — zamknij menu.
+
+- Prowizja (C przy stole): faza zależy od zebranej kasy tej nocy:
+    Faza 1 Prowizja (Rake) → Faza 2 Gotówka → Faza 3 BLIK/Przelew/Kripto →
+    Faza 4 Fanty i Kreska. Im wyższa faza, tym większa wpłata i większy ryzyko/shlad cyfrowy.
+  Zakup ulepszeń (magnes do stołu) zwiększa prowizję.
+
+- Incydenty: co jakiś czas alarm „PSY!” — goście uciekają, sala panikuje.
+  Ulepszenie Zagłuszacz Wi-Fi zmniejsza szansę na alarm.
+
+- Ewakuacja (X): gracz może ręcznie zwinąć się lub zostanie zmuszony po 04:00.
+  Trzeba dobiec do drzwi wyjścia (prawy dół). Gotówka w plecaku spowalnia bieg (waga torby).
+  Udało się → noc zakończona sukcesem, kasa i reputacja się liczą. Nie udało się → strata połowy kasy.
+
+3.3 Dzień po (meta-progresja)
+- Podsumowanie nocy: kasa z nocy, reputacja.
+- Wybór ścieżki kariery (jeśli nie wybrano): 1 = UNDERGROUND (ulica), 2 = PRESTIŻ (salony).
+- Ulepszenia za gotówkę:
+    WIĘKSZY PLECAK $300 — mniejszy spowolnienie torby
+    MAGNES DO STOLA $500 — +50% prowizji
+    ZAGLUSZACZ WI-FI $700 — odporność na alarm PSY
+- ENTER → kolejna noc.
+
+3.4 Sterowanie (skrót)
+    WASD / strzałki — ruch
+    E — kontakt z gościem
+    C — pobierz prowizję (przy stole)
+    X — zwijamy się (ewakuacja)
+    M — muzyka on/off
+    F1 — pomoc
+    Esc — wyjście (tylko z tytułu)
+
+--------------------------------------------------------------------------------
+4. KOLEJNOŚĆ BUDOWANIA (zgodnie z GDD, krok po kroku)
+--------------------------------------------------------------------------------
+Krok 1 — ZROBIONO: okno OpenGL, tekstury GL_NEAREST, animowany spritesheet gracza, ruch WASD.
+Krok 2 — ZROBIONO: mapa z kafelkami (podłoga, ściany), 1 stół z kolizją.
+Krok 3 — ZROBIONO: 3+ statycznych gości przy stole, interakcja E (napój / gra / odejdź),
+        wyświetlanie Kasa | Ryzyko.
+Krok 4 — ZROBIONO: 4-fazowy system wpłat (Rake → Gotówka → BLIK → Fanty), mini-gra wyższa karta.
+Krok 5 — ZROBIONO: chodzące AI gości, pasek czasu 20:00→04:00, alarm ewakuacji, ucieczka do drzwi.
+Krok 6 — ZROBIONO (częściowo): ekran Dzień po, ścieżki Underground/Prestiż, incydenty (alarm PSY),
+        audio proceduralne. Brakuje pełnej obsługi dźwięku .ogg/.wav i filtrów przytłumienia za ścianą
+        (audio jest obecnie w pełni proceduralne, bez zewnętrznych plików).
+
+--------------------------------------------------------------------------------
+5. ZASOBY (assets/)
+--------------------------------------------------------------------------------
+assets/player_walk/player_base.png              — gracz bezruch (32x32 RGBA)
+assets/player_walk/walking_animation/player_base1-4.png — klatki chodzenia (32x32 RGBA)
+assets/map_building_elements/card_table.png     — stół (128x85 RGBA)
+assets/map_building_elements/floor_tile1-6.png  — kafelki podłogi (32x32, konwertowane z JPEG na PNG)
+assets/cards.png, chips.png, dealer.png, icons.png, glow.png,
+assets/font3.png, font5.png, lobby_bg.png, table_bg.png, title_bg.png,
+assets/lobby_bg.png, title.jpeg, title_screen.jpeg
+
+Wymagania nazewnictwa (z GDD): małe litery, bez spacji i polskich znaków, np. gracz_chodzenie.png.
+Obecne nazwy są po angielsku — jeśli kolejna AI chce dostosować do GDD, trzeba przemianować pliki
+i zaktualizować ścieżki w sim.cpp (loadTextures).
+
+--------------------------------------------------------------------------------
+6. CO NIE JEST DOKOŃCZONE / NASTĘPNE KROKI (dla następnej AI)
+--------------------------------------------------------------------------------
+- Zapis/odczyt stanu gry między sesjami (GDD krok 6: meta-progresja, utrata/kasa, reputacja).
+  Obecnie gra nie zapisuje niczego na dysk (plik save.h został usunięty).
+- Dźwięk: obecnie proceduralny (brak plików .ogg/.wav). GDD wymaga muzyki .ogg i SFX .wav
+  oraz filtru przytłumienia za ścianą.
+- Więcej incydentów losowych (z GDD jest 16: zgon w rogu, haracz, petarda, matematyk, itd.).
+- Pełna obsługa faz płatności 3 (BLIK/przelew/krypto — ślad cyfrowy) i 4 (fanty/kreska — waga torby
+  podczas ucieczki, zastaw).
+- Dwie ścieżki carreira powinny mieć różne mechaniki (Ulica: modyfikatory używek, lincz; Prestiż:
+  pasek fasonu, policja). Obecnie różnią się głównie nazwą.
+- Testy (selftest/shots/flowtest) zostały usunięte — warto dodać nowe pod Sim.
+- title_logo.png nie istnieje (wyskakuje ostrzeżenie przy starcie, gra używa fallbaku magenta).
+
+--------------------------------------------------------------------------------
+7. JAK KOMPILOWAĆ I URUCHOMIĆ
+--------------------------------------------------------------------------------
+cd /home/lockin/Dev/casinoopengl
+make            # buduje build/velvet-palms
+make run        # buduje i uruchamia
+./build/velvet-palms   # bezpośrednie uruchomienie
+Wymagane: glfw3, alsa, OpenGL 3.3 core, kompilator C++17 (g++).
+Gra działa na Linuxie; docelowo też Windows (GDD).
+
+--------------------------------------------------------------------------------
+8. UWAGI DLA NASTĘPNEJ AI
+--------------------------------------------------------------------------------
+- Nie generuj całej gry naraz. Buduj etapy po kroku (jak w GDD), każdy jako osobny działający krok.
+- Pliki graficzne: małe litery, bez spacji i polskich znaków, format .png z przezroczystością.
+- Tekstury ładuje Renderer::loadTexture z folderu assets/; tylko PNG (RGB/RGBA) — nie JPEG ani skala szarości.
+- Renderer pracuje w wirtualnej rozdzielczości 480x270 z kamierą (setCam).
+- Input jest edge-triggered dla akcji jednorazowych (in.key()) i stanowy dla ruchu (in.keyDown()).
+- Sim trzyma referencje do Renderer, Audio i Input; komunikacja z App przez std::function onToast.
+- Wszystkie teksty w grze są po polsku (zgodnie z GDD).
+
+================================================================================
+KONIEC BRFIEGU
+================================================================================
