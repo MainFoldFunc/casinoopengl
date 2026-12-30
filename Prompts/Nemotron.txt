@@ -1,248 +1,305 @@
 ================================================================================
-BRIEFING DLA NASTĘPNEJ AI — PROJEKT „HOUSE EDGE”
+BRIEFING FOR THE NEXT AI — "HOUSE EDGE" PROJECT
 ================================================================================
-Katalog: /home/lockin/Dev/casinoopengl
-Utworzone: 2026-12-30
-Autor briefingu: Nemotron (poprzednia sesja AI)
+Directory: /home/lockin/Dev/casinoopengl
+Created:   2026-12-30
+Author:    previous AI sessions (Nemotron + fix pass)
 
-Niniejszy dokument ma na celu szybkie wprowadzenie kolejnej AI w stan projektu,
-aby mogła kontynuować pracę bez konieczności odkrywania wszystkiego od zera.
-
---------------------------------------------------------------------------------
-1. CO ZOSTAŁO ZROBIONO (podsumowanie)
---------------------------------------------------------------------------------
-- Przeczytana specyfikacja z pliku Prompts/prompt 1.docx (GDD gry „House edge”:
-  taktyczno-imprezowy symulator szemranego kasyna, widok 2D z góry / 3/4, pixel art,
-  32x32 px siatka, GL_NEAREST, Linux/Windows OpenGL).
-- Złomowano poprzedni projekt (gra w blackjacka: Title / Lobby / Table, zakłady,
-  talia, zapisy). Usunięto: src/screen_title.cpp, src/screen_lobby.cpp,
-  src/screen_blackjack.cpp, src/game/blackjack.{cpp,h}, src/game/cards.{cpp,h},
-  src/game/save.h, src/shots.{cpp,h}, src/flowtest.{cpp,h}. Usunięto też stare
-  zrzuty ekranu blackjacka z screenshots/ (lobby.png, table_*.png).
-- Zaimplementowano nową grę zgodnie z GDD od kroku 1 do kroku 6 (patrz sekcja 4).
-- Zbudowano i uruchomiono projekt: make -> build/app.
-  Kompilacja przebiega bez ostrzeżeń (-Wall -Wextra).
-- Naprawiono pełną pętlę gry i wszystkie znalezione błędy (sesja 2026-12-30):
-    * Wejście: jednorazowe akcje używają in.key() (krawędź/pressed[]), ruch używa
-      in.keyDown() (stan/down[]), clearEdges() na końcu każdej klatki. Poprawiono
-      ekran tytułu (ENTER/SPACJA/kliknięcie myszą), przełącznik muzyki M
-      (edge-triggered, nie wielokrotny przy trzymaniu), zamykanie pomocy F1
-      (ESC/ENTER/KP_ENTER/SPACJA) i blokowanie wejścia gry pod overlayem.
-    * Spawn gracza: kSpawnX=400, kSpawnY=370 (otwarta podłoga pod stołem,
-      hitbox nie koliduje ze stołem ani ścianami).
-    * Spójność ekranów: App::screen jest synchronizowane z Sim::screen po każdej
-      aktualizacji (syncScreenFromSim); przejścia Title -> Night -> DayAfter ->
-      Night działają w obie strony. startNight() resetuje stan nocy, a
-      syncScreenFromSim() czyści stare toasty przy wejściu w nową noc.
-    * Menu kontaktu (E): ruch gracza zamrożony przy otwartym oknie; wybór 1/2/3
-      działa bezpośrednio; ESC zamyka; napiwek/NAPÓJ kosztuje $5 i działa tylko
-      przy dostępnej gotówce; gość bez kasy nie może rozpocząć mini-gry (brak
-      ujemnej gotówki), przegrana gracza ograniczona do posiadanej kasy.
-    * Mini-gra „wyższa karta”: karty 2..14 (usunięto błędne „2 +”), kolor kart
-      poprawny, układ GUI mieści się między HUD a paskiem sterowania, karty
-      zakryte na chwilę przed odkryciem.
-    * Prowizja (C): działa z dowolnego miejsca przy otwartym panelu płatności
-      (nie wymaga dotykania stołu); panel zamyka się po pobraniu; ruch zamrożony.
-    * Ewakuacja (X): zamyka otwarte modale, ustawia fleeing; baner wyśrodkowany
-      z ciemnym tłem; goście nie są resetowani w trakcie ucieczki; powrót do
-      drzwi kończy noc sukcesem, brak wyjścia do 05:00 = złapanie (kara: połowa
-      gotówki). Waga plecaka spowalnia ucieczkę.
-    * Dzień po: wszystkie teksty ASCII (font3 nie ma `[` `]` itp.), wybór ścieżki
-      1/2 (Underground/Prestiż), ulepszenia 1/2/3 lub K (z kontrolą gotówki,
-      pomija nieopłacalne), ENTER waliduje wybór ścieżki i startuje kolejną noc.
-      Toasty przeniesione w prawy górny róg, nie zasłaniają nagłówka.
-    * Goście: spójne pozycje domowe/seat targets (10 miejsc), poprawne kolizje
-      ze ścianami i stołem, alkohol maleje z czasem (ułamkowy akumulator
-      soberAcc), świeże statystyki gości na początku każdej nocy.
-    * HUD: ciemne tło pod fazą, ciemny pasek sterowania na dole, przyciemnienie
-      pod modalami, etykieta drzwi WYJSCIE z cieniem.
-    * Zasoby: brak ostrzeżenia o title_logo.png (ładowany tylko gdy istnieje;
-      tools/gen_assets.py generuje title_logo.png).
-    * CLI: --mute (wycisza start), --seed N (ziarno RNG), --shotdir DIR,
-      --shots DIR (9 zrzutów stanów w trybie headless), --seconds N (auto-quit),
-      --nosave / --fresh.
-    * Zrzuty ekranu: F12 zapisuje shot_%04d.png do --shotdir (domyślnie
-      screenshots/) przez Renderer::saveFbo.
+This document is a quick-start briefing so the next AI can continue the work
+without re-discovering everything from scratch.
 
 --------------------------------------------------------------------------------
-2. JAK URUCHOMIĆ I TESTOWAĆ
+1. WHAT WAS DONE (SUMMARY)
+--------------------------------------------------------------------------------
+- Read the GDD in Prompts/prompt 1.docx ("House edge": tactical party-oriented
+  shady-casino sim, top-down/3-4 view, pixel art, 32x32 px grid, GL_NEAREST,
+  Linux/Windows OpenGL).
+- Scrapped the old blackjack project completely (Title / Lobby / Table screens,
+  betting, deck, saves). Deleted:
+    src/screen_title.cpp, src/screen_lobby.cpp, src/screen_blackjack.cpp,
+    src/game/blackjack.{cpp,h}, src/game/cards.{cpp,h}, src/game/save.h,
+    src/shots.{cpp,h}, src/flowtest.{cpp,h}
+  and old blackjack screenshots (screenshots/lobby.png, table_*.png).
+- Implemented the new game according to the GDD, steps 1 through 6 (see sec. 5).
+- Build succeeds warning-free with -Wall -Wextra.
+- Fixed the full game loop and every bug found during the verification pass:
+    * Input: one-shot actions use in.key() (edge / pressed[]); movement uses
+      in.keyDown() (held / down[]); clearEdges() is called at the end of every
+      loop frame. Title accepts ENTER / KP_ENTER / SPACE or a mouse click;
+      ESC quits only from Title; M toggles music edge-triggered (holding M no
+      longer spams toggles); F1 help overlay blocks gameplay input and closes
+      on ESC / ENTER / KP_ENTER / SPACE; open modals freeze player movement.
+    * Player spawn: kSpawnX=400, kSpawnY=370 (open floor just below the table,
+      hitbox does not intersect table/walls). startNight() resets player,
+      modals, mini-game, payment, escape, and guest state.
+    * Screen sync: App::screen and Sim::screen used to drift apart. Now
+      App::syncScreenFromSim() copies Sim::screen -> App::screen after every
+      update; Title -> Night -> DayAfter -> Night works end-to-end; entering
+      a new Night clears stale toasts.
+    * Contact menu (E): movement frozen while open; keys 1/2/3 pick options
+      directly; ESC closes; drink costs the house $5 and fails safely with no
+      cash (menu stays open); broke guests cannot start a mini-game (no
+      negative cash); player loss capped to available cash.
+    * Higher-card mini-game: cards are 2..14 (removed an erroneous "2 +"
+      offset), suit color parity fixed (H/D red, S/C ink), layout fits between
+      HUD and bottom strip, cards stay face-down briefly before reveal,
+      ENTER/SPACE/ESC closes the revealed result.
+    * Payment (C): works anywhere while the payment panel is open (no table
+      proximity required), closes the panel and removes cash on collect; panel
+      respects modal movement freeze.
+    * Escape (X): closes open modals and sets fleeing; banner is centered with
+      a dark backing box; fleeing guests are not reset mid-escape; reaching
+      the exit doors with real movement ends the night successfully; staying
+      inside past 05:00 after the 04:00 forced evacuation fails the night
+      (police catch, cash halved). Bag weight slows movement.
+    * Day-After screen: all strings ASCII-only (small font lacks `[` `]` etc.);
+      path selection 1/2 (Underground / Prestige); upgrades via 1/2/3 or K
+      (cash checked, K skips unaffordable/owned and toasts when everything is
+      bought); ENTER validates that a path is selected before starting the
+      next night; toasts moved to top-right so they no longer cover the
+      heading/phase bar.
+    * Guests: consistent center-based home/seat targets (all 10 have valid
+      seats; first 6 seated including bottom seats near spawn), wall/table
+      avoidance, fractional intoxication decay (soberAcc), fresh guest stats
+      each night, guests cannot go into negative cash.
+    * HUD/readability: dark backings for phase pill, bottom controls strip,
+      and behind modals; WYJSCIE door label gets a shadow.
+    * Assets: missing title_logo.png no longer warns (loaded only if found;
+      tools/gen_assets.py now generates assets/title_logo.png).
+    * CLI: --mute, --seed N, --shotdir DIR, --shots DIR, --seconds N,
+      --nosave, --fresh; --seed seeds both RNGs.
+    * Screenshots: F12 requests Renderer::saveFbo -> shot_%04d.png in
+      --shotdir (default screenshots/). --shots DIR renders 9 states headless
+      (hidden GLFW window, fade zeroed) and exits: title, help, night, interact,
+      mini, pay, escape, dayafter, dayafter_path.
+- Verification tools added:
+    * src/selftest.{h,cpp} — 89 headless checks driving App::update/draw
+      through the real game flow (no teleports; walks to real doors).
+    * tools/playthrough.py — real GLFW window driven by Python ctypes
+      libX11/libXtst XTest key/mouse events, F12 captures at each stage,
+      SHA-256 frame-change assertions. Target: make live.
+
+--------------------------------------------------------------------------------
+2. HOW TO BUILD, RUN AND TEST
 --------------------------------------------------------------------------------
 cd /home/lockin/Dev/casinoopengl
-make                 # buduje build/app
-make run             # buduje i uruchamia gre
-./build/app          # bezposrednie uruchomienie gry
-make selftest        # = ./build/app --selftest (89 testow, headless)
-make shots           # = ./build/app --shots screenshots (9 zrzutow stanow)
-make live            # rzeczywisty test okna X11/XTest: tools/playthrough.py
-make assets          # regeneruje assety przez tools/gen_assets.py
+make                 # builds build/app
+make run             # builds and runs the game
+./build/app          # run directly
+make selftest        # = ./build/app --selftest      (89 checks, 0 failures)
+make shots           # = ./build/app --shots screenshots --seed 1 (9 PNGs)
+make live            # = python3 tools/playthrough.py --binary build/app
+                     #   --out build/live             (13 checks, 0 failures)
+make assets          # regenerate assets via python3 tools/gen_assets.py
+make clean           # rm -rf build (NOTE: build/ is tracked in git)
 
-Opcje ./build/app:
-  --selftest        testy samoprobne (ukryte okno GLFW)
-  --shots DIR       renderuje 9 stanow gry do DIR i konczy
-  --shotdir DIR     katalog dla zrzutow F12 (domyslnie screenshots)
-  --mute            start z wylaczona muzyka
-  --seed N          deterministyczne ziarno RNG
-  --seconds N       automatyczne wyjscie po N sekundach
+CLI options for ./build/app:
+  --selftest        headless self-tests (hidden GLFW window)
+  --shots DIR       render 9 state screenshots to DIR and exit
+  --shotdir DIR     directory for F12 screenshots (default: screenshots)
+  --mute            start with music disabled
+  --seed N          deterministic RNG seed
+  --seconds N       auto-quit after N seconds (smoke testing)
   --nosave / --fresh
 
-Wymagane: glfw3, alsa, OpenGL 3.3 core, kompilator C++17 (g++).
-Test live (tools/playthrough.py) wymaga Pythona 3, libX11.so.6, libXtst.so.6
-i dzialajacego $DISPLAY (X11 lub XWayland). Skrypt wymusza backend X11 GLFW
-(usuwa WAYLAND_DISPLAY dla procesu gry), fokusuje okno, wysyla prawdziwe
-zdarzenia klawiatury/myszy przez XTest i weryfikuje zmiane klatek na kazdym
-etapie (tytul -> noc -> ruch -> F1 -> menu -> mini-gra -> platnosc -> ucieczka
--> drzwi -> dzien po -> sciezka -> kolejna noc, oraz start kliknieciem myszy).
+Requirements: glfw3, ALSA, OpenGL 3.3 core, C++17 compiler (g++), zlib, pthread.
+The live test additionally needs Python 3 (ctypes only), libX11.so.6,
+libXtst.so.6 and a reachable $DISPLAY (X11 or XWayland).
 
-UWAGA: w tej sesji Wayland/Hyprland: bez usuniecia WAYLAND_DISPLAY gra startuje
-na Waylandzie i zdarzenia XTest nie docieraja. Skrypt playthrough.py robi to
-automatycznie. Nie uzywaj `pkill -f` z wzorcami sciezek (zabija wlasna powloke)
-— uzywaj `kill <pid>` lub `pgrep -x app`.
+LAST VERIFIED RESULTS (2026-12-30):
+  [selftest] 89 checks, 0 failures
+  [playthrough] 13 checks, 0 failures  (full loop + mouse start; no stderr)
+  make shots: 9 PNGs written to screenshots/
 
 --------------------------------------------------------------------------------
-3. ARCHITEKTURA I PLIKI ŹRÓDŁOWE (aktualny stan)
+3. ARCHITECTURE AND SOURCE FILES (CURRENT STATE)
 --------------------------------------------------------------------------------
-src/main.cpp        — punkt wejścia, GLFW, okno, input, pętla główna, CLI,
+src/main.cpp          Entry point, GLFW window/callbacks, main loop, CLI parsing,
                       F12 -> saveFbo, --selftest, --shots.
-src/app.h / src/app.cpp   — powłoka aplikacji: Renderer, Audio, Input, Sim;
-                      ekrany Title/Night/DayAfter (syncScreenFromSim), FX
-                      (cząsteczki, toasty), przejścia fade, pomoc F1, mute.
-src/sim.h / src/sim.cpp   — RDZEŃ GRY: mapa, gracz, goście AI, fazy płatności,
-                      mini-gra, alarm PSY, ewakuacja, ekran Dzień po, ścieżki
-                      kariery, ulepszenia.
-src/core.h          — narzędzia: Color, paleta, Rng (xorshift64), Rect,
-                      clampf/lerpf/ease, fmtMoney.
-src/render.h / src/render.cpp — renderer OpenGL 3.3 core: 480x270 FBO, integer
-                      scaling, GL_NEAREST, atlasy tekstur, tekst (font3 mały,
-                      font5 duży), primitive, saveFbo.
-src/audio.h / src/audio.cpp   — dźwięk proceduralny (ALSA), SFX i pętla muzyki,
-                      setMuted / musicWanted, bez plików zewnętrznych.
-src/png.h / src/png.cpp       — minimalny ładownik/zapisywacz PNG (RGB/RGBA,
-                      nie interlaced).
-src/gl.h            — OpenGL + GLFW (brak zewnętrznego loadera).
-src/selftest.h / src/selftest.cpp — 89 testów samopróbnych (headless, ukryte
-                      okno GLFW): tytuł/pomoc/ruch/muzyka/F12/menu/napój
-                      (brak kasy i sukces)/mini-gra (zakres 2..14, odkrywanie,
-                      wynik, gość bez kasy)/płatność C/ucieczka prawdziwymi
-                      klawiszami do drzwi/Dzień po (ścieżki, ulepszenia,
-                      walidacja ENTER)/reset kolejnej nocy/04:00 i 05:00/
-                      kara połowy gotówki/kliknięcie myszy/ESC wyjście.
-src/gen/font_data.h — generowane dane fontów (tools/gen_assets.py).
-tools/gen_assets.py, tools/pixelfont.py, tools/art_*.py, tools/pixcanvas.py
-                    — generatory zasobów (make assets).
-tools/playthrough.py — rzeczywisty test okna przez XTest (make live).
-Makefile            — cele: all, run, selftest, shots, live, clean, assets.
+src/app.h / app.cpp   App shell: Renderer, Audio, Input, Sim; Title/Night/
+                      DayAfter dispatch (syncScreenFromSim), particles/toasts,
+                      fades, F1 help overlay, global music toggle, quit on
+                      Title ESC, mouse-start on Title.
+src/sim.h / sim.cpp   GAME CORE: textures, map/walls, player, guest AI, contact
+                      menu, higher-card mini-game, payment phases, PSY alarm,
+                      escape, Day-After, career paths, upgrades, HUD/world/
+                      title/day-after drawing.
+src/core.h            Color, palette, Rng (xorshift64), Rect, clampf/lerpf/ease,
+                      fmtMoney.
+src/render.h / .cpp   OpenGL 3.3 core renderer: 480x270 FBO, integer scaling,
+                      GL_NEAREST atlases/text, text (font3 small, font5 big),
+                      primitives, saveFbo. Unsupported glyphs map to '?'.
+src/audio.h / .cpp    Procedural ALSA audio: SFX + music loop, no external
+                      files; setMuted/startMuted, musicWanted/setMusicWanted.
+src/png.h / .cpp      Minimal PNG loader/writer (RGB/RGBA, non-interlaced only).
+src/gl.h              OpenGL + GLFW includes (no external loader).
+src/selftest.{h,cpp}  89 headless checks (hidden GLFW window).
+src/gen/font_data.h   Generated font data (tools/gen_assets.py).
+tools/gen_assets.py, pixelfont.py, pixcanvas.py, art_*.py — asset generators.
+tools/playthrough.py  Live XTest playthrough test (make live).
+Makefile              Targets: all, run, selftest, shots, live, clean, assets.
+.gitignore            tools/__pycache__/, build/live/, *.pyc.
+
+NOTE: App::update() dispatches directly to sim.updateNight()/
+sim.updateDayAfter() and sim.drawNight()/sim.drawDayAfter(), then calls
+syncScreenFromSim(); sim.update()/sim.draw() also exist but App uses the
+explicit per-screen calls. Keep syncScreenFromSim() in the loop.
 
 --------------------------------------------------------------------------------
-4. JAK DZIAŁA GRA (mechanika wg GDD)
+4. HOW THE GAME WORKS (MECHANICS PER GDD)
 --------------------------------------------------------------------------------
-4.1 Ekran Tytułowy
-- „HOUSE EDGE” — sprite gracza, instrukcja; ENTER/SPACJA lub kliknięcie myszą
-  startuje noc; ESC zamyka grę; F1 otwiera pomoc; M przełącza muzykę.
+4.1 Title screen
+- "HOUSE EDGE" logo/player sprite and instructions. ENTER / KP_ENTER / SPACE
+  or any left mouse click starts the night. ESC quits. F1 opens help. M toggles
+  music. --mute starts muted.
 
-4.2 Noc (ekran gry)
-- Czas gry: 20:00 → 04:00 (480 minut gry), timeScale = 4.5 min/s.
-- Gracz porusza się WASD / strzałkami. Sprite 32x32 z animacją chodzenia (4 klatki).
-- Kamera podąża za graczem po mapie 26x18 kafelków (832x576 px świata).
-- Mapa: salon (środek, stół w centrum), kuchnia (lewa góra, bar), przedpokój/
-  łazienka (prawa góra), balkon (lewy dół), drzwi wejściowe / wyjście
-  ewakuacyjne (prawy dół). Ściany i stół mają kolizję.
-- Goście (10 osób): atrybuty 0-100 (Opór, Upojenie, Ego, Zaufanie, Gotówka,
-  Limit bankowy). Chodzą po mapie, siadają przy stole, piją w barze, uciekają
-  podczas alarmu. Upojenie wyparowuje z czasem.
-- Interakcja (E) w pobliżu gościa otwiera menu KONTAKT (ruch zamrożony):
-    1. NAPOJ — koszt $5 (dom), zwiększa upojenie, obniża opór, zwiększa zaufanie
-       (nie działa przy braku gotówki, menu zostaje otwarte).
-    2. ZAPROPOZUJ GRĘ — mini-gra „wyższa karta” (2-14 vs gość). Wygrana = kasa
-       + prowizja dla domu, przegrana = kasa do gościa. Gość bez kasy nie gra.
-    3. ODEJDZ — zamknij menu. ESC też zamyka.
-- Prowizja (C przy otwartym panelu płatności): faza zależy od zebranej kasy:
-    Faza 1 Prowizja (Rake) → Faza 2 Gotówka → Faza 3 BLIK/Przelew/Krypto →
-    Faza 4 Fanty i Kreska. Po mini-grze otwiera się panel, C pobiera kwotę
-    z dowolnego miejsca i zamyka panel.
-- Incydenty: co jakiś czas alarm „PSY!” — goście uciekają, sala panikuje.
-  Ulepszenie Zagłuszacz Wi-Fi zmniejsza szansę na alarm.
-- Ewakuacja (X): gracz może ręcznie zwinąć się lub zostanie zmuszony po 04:00.
-  Trzeba dobiec do drzwi wyjścia (prawy dół). Gotówka w plecaku spowalnia bieg
-  (waga torby). 04:00 wymusza ewakuację; pozostanie w lokalu po 05:00 = złapanie
-  (noc nieudana, kara: połowa gotówki). Sukces → kasa i reputacja się liczą.
+4.2 Night (gameplay screen)
+- Game time: 20:00 -> 04:00 (480 game minutes) at timeScale = 4.5 game
+  minutes per real second. At 04:00 forced evacuation begins; if still inside
+  at 05:00, the police catch the player: night fails, cash halved.
+- Player moves with WASD / arrow keys at pSpeed=96 px/s (slowed by bagWeight).
+  32x32 sprite with 4-frame walk animation; camera follows on the 26x18 tile
+  map (832x576 px world, 32 px tiles).
+- Map: salon (center, card table at 360,230 128x85), kitchen (top-left, bar at
+  96,104 64x24), hallway/bathroom (top-right), balcony (bottom-left), entry
+  corridor + main exit doors (bottom-right, doors at 784,440 40x96). Interior
+  walls, table, and pillars have collision; doors are reachable during escape.
+- Guests: 10 guests with attributes 0-100 (Resist, Intox, Ego, Trust, Cash,
+  BankLimit). They wander, sit at table seats (kSeats[10]), drink at the bar,
+  and flee during alarms. Intoxication decays over time with fractional
+  accumulator soberAcc. Guests are respawned with fresh stats each night.
+- Interaction (E) near a guest opens the CONTACT menu (movement frozen):
+    1. NAPOJ (drink) — costs the house $5; raises guest intox, lowers resist,
+       raises trust. Fails with a toast if cash < 5; menu stays open.
+    2. ZAPROPOZUJ GRE — higher-card mini-game. Guest must be willing
+       (resist < 65 or intox > 30 or ego > 70) and have cash > 0. Ante is
+       min(guest.cash, 10) deducted from the guest. Cards 2..14 (2-9,T,J,Q,K,A)
+       are revealed after 1 s. Win: pot minus 20% house rake goes to cash;
+       loss: pot goes to guest's cash (capped by player cash); tie: ante
+       refunded. Starting the game closes the menu; finishing (ENTER/SPACE/ESC)
+       opens the payment panel.
+    3. ODEJDZ — closes the menu. ESC also closes.
+- Payment panel (C): after a mini-game, offerPayment() chooses a phase from
+  accumulated cash: <300 phase 1 Rake, >=300 phase 2 Cash-to-bank, >=800
+  phase 3 BLIK/transfer/crypto, >=1500 phase 4 loot/credit. Amount =
+  phase base (25/60/140/300) + salTrust/2; rakeMagnet multiplies by 1.5.
+  C collects from anywhere while payOpen, adds cash/rep, toasts, closes panel.
+- Incidents: every 18-32 s there is a 35% chance (unless jammer owned) of a
+  "PSY!" police alarm; guests flee for 7 s and the room panics.
+- Escape (X): closes any modal and sets escapeTriggered; a centered banner
+  shows "EWAKUACJA - DO DRZWI!" and bag weight %. Player runs to the doors in
+  the bottom-right; when the player hitbox intersects doors, endNight(true)
+  succeeds and transitions to Day-After. Bag weight = cash-based 0..1 and
+  slows the player. Staying inside past 05:00 = endNight(false) (failure).
+- HUD: top bar with time, cash, reputation; phase progress bar (cash/1500)
+  with dark backing; bottom control hint strip with dark backing. Toasts stack
+  top-right; help overlay dims/blocks the game.
 
-4.3 Dzień po (meta-progresja)
-- Podsumowanie nocy: kasa z nocy, reputacja; wynik porażki (połowa kasy).
-- Wybór ścieżki kariery: 1 = UNDERGROUND (ulica), 2 = PRESTIŻ (salony).
-  ENTER bez wybranej ścieżki nie startuje nocy.
-- Ulepszenia: 1 = WIĘKSZY PLECAK $300, 2 = MAGNES DO STOLA $500,
-  3 = ZAGLUSZACZ WI-FI $700 (lub K = następne dostępne/kupowalne).
-- ENTER → kolejna noc (świeży stan nocy i gości, zachowane kasa/ulepszenia/ścieżka).
+4.3 Day-After (meta-progression)
+- Summary: cash earned that night, reputation; failed nights flag the result
+  and apply the half-cash penalty in endNight(false).
+- Career path: 1 = Underground (street), 2 = Prestige (salons). Must be chosen
+  before ENTER starts the next night.
+- Upgrades:
+    1. WIEKSZY PLECAK  $300 — reduces bag weight effect (hasBackpack)
+    2. MAGNES DO STOLA $500 — +50% payment (rakeMagnet)
+    3. ZAGLUSZACZ WI-FI $700 — no police alarm chance (jammer)
+  Bought with 1/2/3 or K (K quick-buys the first unowned upgrade that is
+  affordable; toasts if none affordable or everything owned).
+- ENTER (with a path selected) starts the next night: resets night state,
+  respawns player at kSpawnX/kSpawnY, refreshes guests, carries over cash,
+  rep, path, and upgrades.
+- All text is Polish, uppercase, ASCII only (font3 only supports a subset:
+  no brackets, quotes, underscores; font5 supports ASCII 32..126).
 
-4.4 Sterowanie (skrót)
-    WASD / strzałki — ruch
-    E — kontakt z gościem
-    1/2/3 — wybór w menu / ścieżki / ulepszenia
-    ENTER / SPACJA — potwierdź / dalej
-    C — pobierz prowizję (gdy panel płatności otwarty)
-    X — zwijamy się (ewakuacja)
-    M — muzyka on/off
-    F1 — pomoc (ESC/ENTER/SPACJA zamyka)
-    F12 — zrzut ekranu PNG do --shotdir
-    Esc — zamknij menu/pomoc; na ekranie tytułu wyjście z gry
+4.4 Controls
+    WASD / arrows — move
+    E              — contact guest (nearby)
+    1 / 2 / 3      — menu option / career path / buy upgrade
+    ENTER / SPACE  — confirm, finish mini-game, next night
+    C              — collect payment (when payment panel is open)
+    X              — trigger evacuation (X closes modals first)
+    M              — music on/off
+    F1             — help overlay (ESC/ENTER/SPACE closes)
+    F12            — save PNG screenshot (shot_%04d.png) to --shotdir
+    ESC            — close menu/help; quit only on Title screen
 
 --------------------------------------------------------------------------------
-5. KOLEJNOŚĆ BUDOWANIA (zgodnie z GDD, krok po kroku)
+5. BUILD ORDER (PER GDD, STEP BY STEP)
 --------------------------------------------------------------------------------
-Krok 1 — ZROBIONO: okno OpenGL, tekstury GL_NEAREST, animowany spritesheet gracza, ruch WASD.
-Krok 2 — ZROBIONO: mapa z kafelkami (podłoga, ściany), 1 stół z kolizją.
-Krok 3 — ZROBIONO: goście przy stole, interakcja E (napój / gra / odejdź), Kasa | Ryzyko.
-Krok 4 — ZROBIONO: 4-fazowy system wpłat, mini-gra wyższa karta.
-Krok 5 — ZROBIONO: chodzące AI gości, pasek czasu 20:00→04:00, alarm ewakuacji, ucieczka do drzwi.
-Krok 6 — ZROBIONO (częściowo): ekran Dzień po, ścieżki Underground/Prestiż, incydenty
-        (alarm PSY), audio proceduralne. Brakuje pełnej obsługi dźwięku .ogg/.wav
-        i filtrów przytłumienia za ścianą.
+Step 1 — DONE: OpenGL window, GL_NEAREST textures, animated player spritesheet, WASD.
+Step 2 — DONE: tile map (floor/walls), 1 card table with collision.
+Step 3 — DONE: guests at the table, E interaction (drink / game / leave), Cash | Risk.
+Step 4 — DONE: 4-phase payment system, higher-card mini-game.
+Step 5 — DONE: walking guest AI, 20:00 -> 04:00 time bar, alarm evacuation, run to doors.
+Step 6 — DONE (partial): Day-After screen, Underground/Prestige paths, incidents
+         (PSY alarm), procedural audio. Missing full .ogg/.wav audio and
+         wall-muffling filters.
 
 --------------------------------------------------------------------------------
-6. ZASOBY (assets/)
+6. ASSETS (assets/)
 --------------------------------------------------------------------------------
-assets/player_walk/player_base.png              — gracz bezruch (32x32 RGBA)
-assets/player_walk/walking_animation/player_base1-4.png — klatki chodzenia (32x32 RGBA)
-assets/map_building_elements/card_table.png     — stół (128x85 RGBA)
-assets/map_building_elements/floor_tile1-6.png  — kafelki podłogi (32x32 PNG)
-assets/title_logo.png                           — logo (generowane przez make assets)
+assets/player_walk/player_base.png                       — idle 32x32 RGBA
+assets/player_walk/walking_animation/player_base1-4.png  — 4 walk frames
+assets/map_building_elements/card_table.png              — table 128x85 RGBA
+assets/map_building_elements/floor_tile1-6.png           — floor 32x32 PNGs
+assets/title_logo.png                                    — logo (make assets)
 assets/cards.png, chips.png, dealer.png, icons.png, glow.png,
 assets/font3.png, font5.png, lobby_bg.png, table_bg.png, title_bg.png,
 assets/lobby_bg.png, title.jpeg, title_screen.jpeg
 
-Wymagania nazewnictwa (z GDD): małe litery, bez spacji i polskich znaków.
-Obecne nazwy są po angielsku — jeśli kolejna AI chce dostosować do GDD, trzeba
-przemianować pliki i zaktualizować ścieżki w sim.cpp (loadTextures).
+Naming rules (GDD): lowercase, no spaces, no Polish characters. Current names
+are English; if renaming to GDD, update paths in Sim::loadTextures().
 
 --------------------------------------------------------------------------------
-7. CO NIE JEST DOKOŃCZONE / NASTĘPNE KROKI (dla następnej AI)
+7. WHAT IS NOT FINISHED / NEXT STEPS (FOR THE NEXT AI)
 --------------------------------------------------------------------------------
-- Zapis/odczyt stanu gry między sesjami (plik save.h został usunięty z blackjacka).
-- Dźwięk: obecnie proceduralny (brak plików .ogg/.wav). GDD wymaga muzyki .ogg i SFX .wav
-  oraz filtru przytłumienia za ścianą.
-- Więcej incydentów losowych (z GDD jest 16: zgon w rogu, haracz, petarda, matematyk, itd.).
-- Pełna obsługa faz płatności 3 (BLIK/przelew/krypto — ślad cyfrowy) i 4 (fanty/kreska —
-  waga torby podczas ucieczki, zastaw).
-- Dwie ścieżki kariery powinny mieć różne mechaniki (Ulica: modyfikatory używek, lincz;
-  Prestiż: pasek fasonu, policja). Obecnie różnią się głównie nazwą.
-- Więcej gości / tłum (~30 wg GDD) — obecnie 10.
+- Save/load game state between sessions (the old save.h was deleted from the
+  blackjack project; not implemented for House Edge).
+- Audio: currently procedural only (no .ogg/.wav files). GDD asks for .ogg
+  music and .wav SFX plus wall-muffling filters.
+- More random incidents (GDD lists 16: corner death, extortion, firecracker,
+  mathematician, etc.; currently only PSY alarm).
+- Full payment phases 3 (BLIK/transfer/crypto — digital trail) and 4
+  (loot/credit — bag weight during escape, pawnshop) mechanics beyond names.
+- Two career paths should have distinct mechanics (Underground: drug modifiers,
+  brawl; Prestige: style bar, police). Currently mostly cosmetic/name only.
+- More guests / crowd (~30 in GDD; currently 10).
+- Path choice does not yet change gameplay modifiers.
 
 --------------------------------------------------------------------------------
-8. UWAGI DLA NASTĘPNEGO AI
+8. NOTES / GOTCHAS FOR THE NEXT AI
 --------------------------------------------------------------------------------
-- Nie generuj całej gry naraz. Buduj etapy po kroku (jak w GDD), każdy jako osobny działający krok.
-- Pliki graficzne: małe litery, bez spacji i polskich znaków, format .png z przezroczystością.
-- Tekstury ładuje Renderer::loadTexture z folderu assets/; tylko PNG (RGB/RGBA) — nie JPEG ani skala szarości.
-- Renderer pracuje w wirtualnej rozdzielczości 480x270 z kamerą (setCam).
-- Input jest edge-triggered dla akcji jednorazowych (in.key() sprawdza pressed[]) i stanowy
-  dla ruchu (in.keyDown() sprawdza down[]). clearEdges() wywoływane jest na końcu każdej klatki w main.cpp.
-- Sim trzyma referencje do Renderer, Audio i Input; komunikacja z App przez std::function onToast.
-- App::syncScreenFromSim() kopiuje Sim::screen do App::screen po każdej aktualizacji — nie omijaj go.
-- Wszystkie teksty w grze muszą być ASCII (font3 mapuje nieobsługiwane znaki na `?`).
-- Testy: make selftest (89/0), make shots (9 zrzutów), make live (XTest, 13/0).
-- Screenshoty w grze: F12 / --shots; zewnętrzny zrzut root window w tym środowisku
-  nie działa (używaj F12 / --shots).
+- Build in small steps per GDD, each working before moving on.
+- Graphics: lowercase ASCII names, PNG with alpha; only PNG RGB/RGBA (no JPEG
+  or grayscale for the minimal png loader).
+- Renderer uses virtual resolution 480x270 with camera (setCam). UI drawn in
+  screen space after setCam(0,0).
+- Input: edge actions use in.key() (pressed[]); movement uses in.keyDown()
+  (down[]); clearEdges() runs at the end of every main-loop frame. In
+  selftest/shots helpers, tap() sets pressed+down for one update then clears.
+- Sim holds references to Renderer, Audio, Input; App communication via
+  std::function onToast. App::syncScreenFromSim() must be called after updates.
+- Keep all in-game strings ASCII-only; check font3 glyph coverage (it lacks
+  `[` `]`, quotes, `_`). Use font5 for big text.
+- Screenshots: use F12 / --shots. External root-window capture (ImageMagick
+  `import -window root`) does not work in this environment.
+- THIS ENVIRONMENT IS WAYLAND/HYPRLAND: GLFW launches on Wayland by default,
+  so XTest (X11) events never reach the game. Force X11/XWayland by removing
+  WAYLAND_DISPLAY from the child environment before launching (playthrough.py
+  does this). Do NOT use `pkill -f` with path patterns (it can kill your own
+  shell); use `kill <pid>` or `pgrep -x app`.
+- The live test uses hardcoded timings that assume default game speed; if you
+  change timeScale, pSpeed, or map distances, re-check tools/playthrough.py.
+- `make assets` rewrites tracked .pyc files under tools/__pycache__; restore
+  them if you want a clean git diff.
+- Full verification before finishing any change:
+    make
+    ./build/app --selftest            # expect 89 checks, 0 failures
+    make shots                        # 9 deterministic screenshots (seed 1)
+    DISPLAY=:0 make live              # expect 13 checks, 0 failures
+  then update this briefing.
 
 ================================================================================
-KONIEC BRIEFINGU
+END OF BRIEFING
 ================================================================================
