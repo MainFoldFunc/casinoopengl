@@ -82,10 +82,16 @@ public:
     // title anim
     float titleT = 0;
 
+    // Screenshots (F12). Set shotDir from CLI (--shotdir).
+    std::string shotDir = "screenshots";
+    bool shotRequested = false;
+    int shotCounter = 0;
+
     // ---------- core lifecycle ----------
     void boot(bool fresh, uint32_t seed, bool nosave, bool startMuted);
     void update(float dt);
     void draw();
+    void syncScreenFromSim();
 
     // ---------- transitions & persistence ----------
     void transition(std::function<void()> fn);

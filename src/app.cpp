@@ -15,14 +15,17 @@ void Input::clearEdges() {
 // ===========================================================================
 void App::boot(bool fresh, uint32_t seed, bool nosave, bool startMuted) {
     (void)fresh;
-    (void)seed;
     (void)nosave;
-    (void)startMuted;
+
+    fxRng = Rng((uint64_t)seed * 0x9E3779B97F4A7C15ULL + 0xC0FFEE1234ULL);
+    sim.fxRng = Rng((uint64_t)seed * 0xD1B54A32D192ED03ULL + 0x9E3779B9C0FFEEULL);
 
     audio.setMusicWanted(true);
+    audio.setMuted(startMuted);
     sim.onToast = [this](std::string s, Color c) { this->toast(std::move(s), c); };
     sim.loadTextures();
     sim.startNight();
+    sim.screen = Sim::Screen::Title;
 
     screen = AppScreen::Title;
     showHelp = false;
@@ -33,6 +36,8 @@ void App::boot(bool fresh, uint32_t seed, bool nosave, bool startMuted) {
     parts.clear();
     floats.clear();
     toasts.clear();
+    shotRequested = false;
+    shotCounter = 0;
 }
 
 void App::updateFade(float dt) {
@@ -63,45 +68,67 @@ void App::drawFade() {
 // ===========================================================================
 // Main update / draw
 // ===========================================================================
+void App::syncScreenFromSim() {
+    AppScreen prev = screen;
+    switch (sim.screen) {
+        case Sim::Screen::Title: screen = AppScreen::Title; break;
+        case Sim::Screen::Night: screen = AppScreen::Night; break;
+        case Sim::Screen::DayAfter: screen = AppScreen::DayAfter; break;
+    }
+    // Stale toasts (e.g. "SCIEZKA: ...") should not bleed into a new night.
+    if (screen == AppScreen::Night && prev != AppScreen::Night) {
+        toasts.clear();
+    }
+}
+
 void App::update(float dt) {
     this->dt = dt;
     T += dt;
     updateFade(dt);
 
+    if (in.key(GLFW_KEY_F12)) {
+        shotRequested = true;
+    }
     if (in.key(GLFW_KEY_F1)) {
         showHelp = !showHelp;
         audio.play(Sfx::Click, 0.7f);
     }
     if (showHelp) {
+        if (in.key(GLFW_KEY_ESCAPE) || in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_KP_ENTER) ||
+            in.key(GLFW_KEY_SPACE)) {
+            showHelp = false;
+            audio.play(Sfx::Click, 0.6f);
+        }
         updateFx(dt);
         return;
     }
 
-    // Global music toggle.
-    if (in.keyDown(GLFW_KEY_M)) {
+    // Global music toggle (edge-triggered so holding M doesn't spam-toggle).
+    if (in.key(GLFW_KEY_M)) {
         bool on = !audio.musicWanted();
         audio.setMusicWanted(on);
         toast(on ? "MUSIC ON" : "MUSIC OFF", pal::lavender);
     }
 
     // Quit from title.
-    if (screen == AppScreen::Title && in.keyDown(GLFW_KEY_ESCAPE)) {
+    if (screen == AppScreen::Title && in.key(GLFW_KEY_ESCAPE)) {
         quit = true;
     }
 
     switch (screen) {
         case AppScreen::Title: updateTitle(dt); break;
-        case AppScreen::Night: sim.update(dt); break;
-        case AppScreen::DayAfter: sim.update(dt); break;
+        case AppScreen::Night: sim.updateNight(dt); break;
+        case AppScreen::DayAfter: sim.updateDayAfter(dt); break;
     }
+    syncScreenFromSim();
     updateFx(dt);
 }
 
 void App::draw() {
     switch (screen) {
         case AppScreen::Title: drawTitle(); break;
-        case AppScreen::Night: sim.draw(); break;
-        case AppScreen::DayAfter: sim.draw(); break;
+        case AppScreen::Night: sim.drawNight(); break;
+        case AppScreen::DayAfter: sim.drawDayAfter(); break;
     }
     drawFx();
     drawToasts();
@@ -114,12 +141,18 @@ void App::draw() {
 // ===========================================================================
 void App::updateTitle(float dt) {
     titleT += dt;
-    if (in.keyDown(GLFW_KEY_ENTER) || in.keyDown(GLFW_KEY_KP_ENTER) || in.keyDown(GLFW_KEY_SPACE)) {
-        screen = AppScreen::Night;
+    auto begin = [&]() {
         sim.startNight();
+        screen = AppScreen::Night;
         fade = 0.0f;
         fadeDir = 0;
         audio.play(Sfx::Whoosh, 0.5f);
+    };
+    if (in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_KP_ENTER) || in.key(GLFW_KEY_SPACE)) {
+        begin();
+    } else if (in.mpressed) {
+        // Mouse click anywhere in the window also starts the night.
+        begin();
     }
 }
 
@@ -239,19 +272,21 @@ void App::drawFx() {
 }
 
 void App::drawToasts() {
-    float y = 23.0f;
+    // Stack below the HUD and right-aligned so toasts do not cover the phase
+    // bar or the centered Day-After heading.
+    float y = 36.0f;
     for (const Toast& t : toasts) {
         float age = t.maxLife - t.life;
         float in = easeOutCubic(clampf(age / 0.22f, 0.0f, 1.0f));
         float a = std::min(clampf(age / 0.15f + 0.15f, 0.0f, 1.0f), clampf(t.life / 0.35f, 0.0f, 1.0f));
         float w = r.textW(FontId::Big, t.s) + 20.0f;
-        float x = 240.0f - w * 0.5f;
+        float x = 474.0f - w;
         float yy = y - (1.0f - in) * 7.0f;
         r.rrect(x, yy, w, 15, Color(8, 5, 16, (uint8_t)(210 * a)));
         r.rrect(x + 1, yy + 1, w - 2, 13, Color(26, 17, 48, (uint8_t)(235 * a)));
         r.hline(x + 4, x + w - 5, yy + 1, ::fade(t.c, 0.75f * a));
         r.hline(x + 4, x + w - 5, yy + 13, ::fade(t.c, 0.35f * a));
-        r.text(FontId::Big, t.s, 240, yy + 4, ::fade(t.c, a), 1.0f, Align::Center);
+        r.text(FontId::Big, t.s, x + w * 0.5f, yy + 4, ::fade(t.c, a), 1.0f, Align::Center);
         y += 18.0f;
     }
 }
@@ -270,15 +305,15 @@ void App::drawHelp() {
 
     const char* lines[] = {
         "WASD / STRZALKI  -  RUCH GRACZA",
-        "E  -  KONTAKT Z GOSciem (NAPOJ / GRE / ODEJDZ)",
-        "C  -  POBIERZ PROWIZJE (PRZY STOLE)",
+        "E  -  KONTAKT Z GOSCIEM (NAPOJ / GRA / ODEJDZ)",
+        "C  -  ODBIERZ PROWIZJE (GDY DOSTEPNA)",
         "X  -  ZWIJAMY SIE (EWAKUACJA DO DRZWI)",
-        "M  -  MUZYKA ON / OFF",
+        "M  -  MUZYKA ON / OFF   F12  -  SCREENSHOT",
         "F1  -  POMOC   ESC  -  TYLKO TYTUL: WYJSCIE",
     };
     int yy = py + 42;
     for (const char* s : lines) {
-        r.text(FontId::Small, s, 240, yy, hexc(0xcbbbe0), 0.9f, Align::Center);
+        r.text(FontId::Small, s, 240, yy, hexc(0xcbbbe0), 1.0f, Align::Center);
         yy += 12;
     }
     float pulse = 0.7f + 0.3f * std::fabs(std::sin(T * 3.0f));

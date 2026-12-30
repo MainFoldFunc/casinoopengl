@@ -23,6 +23,10 @@ static constexpr float kWorldH = kMapH * kTile;
 static constexpr float kNightStartMin = 20.f * 60.f;
 static constexpr float kNightEndMin = kNightStartMin + 480.f;
 
+// Safe player spawn: open floor in the salon, just below the card table.
+static constexpr float kSpawnX = 400.f;
+static constexpr float kSpawnY = 370.f;
+
 struct Rectf {
     float x = 0, y = 0, w = 0, h = 0;
     bool contains(float px, float py) const {
@@ -52,6 +56,7 @@ struct Guest {
     Color col = pal::cream;
     float frame = 0;
     bool fleeing = false;
+    float soberAcc = 0;   // fractional intoxication decay accumulator
 };
 
 class Sim {
@@ -92,7 +97,7 @@ public:
     Path path = Path::None;
 
     // player
-    float px = 400.f, py = 300.f;   // world pos (top-left of 32x32 sprite)
+    float px = kSpawnX, py = kSpawnY;   // world pos (top-left of 32x32 sprite)
     float pSpeed = 96.f;
     int pDir = 0;                   // 0=right,1=down,2=left,3=up (walk anim)
     bool pMoving = false;

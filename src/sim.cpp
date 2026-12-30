@@ -25,12 +25,30 @@ char suitChar(int s) {
     return k[s & 3];
 }
 
+// Seat centers (guest sprite center) around the card table. The first six are
+// occupied at the start of every night; every guest has a valid seat target.
+struct SeatPos {
+    float cx, cy;
+};
+const SeatPos kSeats[10] = {
+    {392.f, 338.f},  // 0: bottom-left, right next to the player spawn
+    {452.f, 338.f},  // 1: bottom-right
+    {334.f, 248.f},  // 2: left-top
+    {334.f, 300.f},  // 3: left-bottom
+    {514.f, 248.f},  // 4: right-top
+    {514.f, 300.f},  // 5: right-bottom
+    {430.f, 198.f},  // 6: top-left
+    {484.f, 198.f},  // 7: top-right
+    {300.f, 270.f},  // 8: far left
+    {540.f, 270.f},  // 9: far right
+};
+
 }  // namespace
 
 Sim::Sim(Renderer& rr, Audio& au, Input& ii) : r(rr), audio(au), in(ii) {
-    // Default spawn point inside the salon.
-    px = 400.f;
-    py = 300.f;
+    // Default spawn point inside the salon (open floor, clear of the table).
+    px = kSpawnX;
+    py = kSpawnY;
 
     // Table in the center of the salon.
     table = {360.f, 230.f, 128.f, 85.f};
@@ -108,18 +126,21 @@ void Sim::generateMap() {
 void Sim::spawnGuests() {
     guests.clear();
     // A handful of guests anchored in different rooms / around the table.
+    // homeX/homeY are CENTER coordinates; sprite top-left is center - 16.
     const int kCount = 10;
     float anchorsX[10] = {410, 460, 390, 430, 140, 160, 660, 690, 150, 680};
     float anchorsY[10] = {250, 270, 330, 290, 130, 150, 130, 150, 460, 460};
     for (int i = 0; i < kCount; ++i) {
         Guest g;
-        g.x = anchorsX[i];
-        g.y = anchorsY[i];
         g.homeX = anchorsX[i];
         g.homeY = anchorsY[i];
+        g.x = anchorsX[i] - 16.f;
+        g.y = anchorsY[i] - 16.f;
+        g.seatX = (int)kSeats[i].cx;
+        g.seatY = (int)kSeats[i].cy;
         g.resist = 30 + (i * 7) % 55;   // 30..~84
         g.intox = 0;
-        g.ego = 35 + (i * 11) % 50;     // 35..84
+        g.ego = 35 + (i * 11) % 50;     // 35..~84
         g.trust = 50 + (i * 9) % 40;
         g.cash = 20 + (i * 13) % 90;    // 20..~110
         g.bankLimit = 100 + (i * 37) % 200;
@@ -134,8 +155,10 @@ void Sim::spawnGuests() {
 }
 
 void Sim::startNight() {
+    screen = Screen::Night;
     gameMin = kNightStartMin;
     realAcc = 0.f;
+    nightActive = true;
     escapeTriggered = false;
     escaped = false;
     nightEnded = false;
@@ -144,26 +167,53 @@ void Sim::startNight() {
     shoutT = 0.f;
     interactOpen = false;
     interactIdx = -1;
+    interactSel = 0;
     miniActive = false;
+    miniGuest = -1;
+    miniPot = 0;
+    miniPlayerCard = 0;
+    miniGuestCard = 0;
+    miniRevealed = false;
+    miniResult = 0;
+    miniT = 0.f;
     payOpen = false;
+    payPhase = 1;
+    payAmount = 0;
     incidentT = 0.f;
-    // Reposition guests around their anchors / table.
-    for (auto& g : guests) {
-        g.x = g.homeX + fxRng.range(-16.f, 16.f);
-        g.y = g.homeY + fxRng.range(-16.f, 16.f);
+    bagWeight = 0.f;
+    px = kSpawnX;
+    py = kSpawnY;
+    pDir = 1;
+    pMoving = false;
+    pAnim = 0.f;
+    // Reposition guests around their anchors / table and refresh their stats
+    // for the new night (fresh crowd so guests cannot stay broke forever).
+    for (size_t i = 0; i < guests.size(); ++i) {
+        Guest& g = guests[i];
+        int ii = (int)i;
+        g.x = clampf(g.homeX - 16.f + fxRng.range(-16.f, 16.f), 16.f, kWorldW - 48.f);
+        g.y = clampf(g.homeY - 16.f + fxRng.range(-16.f, 16.f), 16.f, kWorldH - 48.f);
+        g.resist = 30 + (ii * 7) % 55;
+        g.intox = 0;
+        g.ego = 35 + (ii * 11) % 50;
+        g.trust = 50 + (ii * 9) % 40;
+        g.cash = 20 + (ii * 13) % 90;
+        g.bankLimit = 100 + (ii * 37) % 200;
         g.state = GuestState::Wander;
         g.stateT = 0.f;
         g.fleeing = false;
+        g.soberAcc = 0.f;
+        g.seatX = (int)kSeats[i].cx;
+        g.seatY = (int)kSeats[i].cy;
     }
-    // Place a few guests at the table seats.
-    float seatOffs[6][2] = {{350,230},{470,230},{350,300},{470,300},{410,210},{440,315}};
+    // Place the first six guests at the table seats (bottom seats included,
+    // so there is someone within interaction range of the player spawn).
     int nSeats = (int)guests.size() < 6 ? (int)guests.size() : 6;
     for (int i = 0; i < nSeats; ++i) {
-        guests[i].x = seatOffs[i][0];
-        guests[i].y = seatOffs[i][1];
+        guests[i].x = kSeats[i].cx - 16.f;
+        guests[i].y = kSeats[i].cy - 16.f;
         guests[i].state = GuestState::Seat;
-        guests[i].seatX = (int)seatOffs[i][0];
-        guests[i].seatY = (int)seatOffs[i][1];
+        guests[i].stateT = 0.f;
     }
 }
 
@@ -244,11 +294,16 @@ void Sim::closeInteract() {
 
 void Sim::startMiniGame(int g) {
     closeInteract();
+    if (g < 0 || g >= (int)guests.size()) return;
     Guest& guest = guests[g];
     // Can the guest be convinced to play?
     bool canPlay = (guest.resist < 65) || (guest.intox > 30) || (guest.ego > 70);
     if (!canPlay) {
         onToast("GOSC ODMOWIL GRY", pal::lavender);
+        return;
+    }
+    if (guest.cash <= 0) {
+        onToast("GOSC NIE MA JUZ KASY", pal::lavender);
         return;
     }
     miniActive = true;
@@ -257,7 +312,7 @@ void Sim::startMiniGame(int g) {
     miniResult = 0;
     miniT = 0.f;
     int ante = guest.cash < 10 ? guest.cash : 10;
-    if (ante <= 0) ante = 5;
+    if (ante < 1) ante = 1;
     miniPot = ante;
     guest.cash -= ante;
     audio.play(Sfx::Chip, 0.6f);
@@ -265,11 +320,15 @@ void Sim::startMiniGame(int g) {
 
 void Sim::updateMini(float dt) {
     if (!miniActive) return;
+    if (miniGuest < 0 || miniGuest >= (int)guests.size()) {
+        finishMini();
+        return;
+    }
     miniT += dt;
     if (!miniRevealed && miniT > 1.0f) {
         miniRevealed = true;
-        miniPlayerCard = 2 + fxRng.irange(2, 14);
-        miniGuestCard = 2 + fxRng.irange(2, 14);
+        miniPlayerCard = fxRng.irange(2, 14);
+        miniGuestCard = fxRng.irange(2, 14);
         if (miniPlayerCard > miniGuestCard) miniResult = 1;
         else if (miniPlayerCard < miniGuestCard) miniResult = -1;
         else miniResult = 0;
@@ -286,9 +345,10 @@ void Sim::updateMini(float dt) {
             onToast(buf, pal::gold);
             audio.play(Sfx::Win, 0.8f);
         } else if (miniResult == -1) {
-            // Guest wins: they take their ante back plus equal from the house.
-            if (cash >= miniPot) cash -= miniPot;
-            guest.cash += miniPot * 2;
+            // Guest wins: gets ante back plus whatever the player can cover.
+            int loss = std::min(cash, miniPot);
+            cash -= loss;
+            guest.cash += miniPot + loss;
             guest.ego = clampf(guest.ego + 10, 0, 100);
             onToast("PRZEGRANA", pal::red);
             audio.play(Sfx::Lose, 0.8f);
@@ -333,7 +393,7 @@ void Sim::collectPayment() {
     if (rakeMagnet) amount = (int)(amount * 1.5f);
     cash += amount;
     rep += amount / 50;
-    char buf[64];
+    char buf[96];
     std::snprintf(buf, sizeof(buf), "ZEBRANO +$%d [%s]", amount, phaseName().c_str());
     onToast(buf, pal::gold);
     payOpen = false;
@@ -347,13 +407,25 @@ void Sim::triggerEscape() {
     shoutT = 6.f;
     for (auto& g : guests) g.fleeing = true;
     bagWeight = clampf((float)cash / 3000.f, 0.f, 0.8f);
+    // Close any modal so the player can actually run for the doors.
+    interactOpen = false;
+    interactIdx = -1;
+    miniActive = false;
+    miniGuest = -1;
+    payOpen = false;
     onToast("ZWIJAMY SIE - DO DRZWI!", pal::red);
     audio.play(Sfx::Whoosh, 0.6f);
 }
 
 void Sim::endNight(bool success) {
     nightEnded = true;
+    nightActive = false;
     escaped = success;
+    nightFailed = !success;
+    interactOpen = false;
+    interactIdx = -1;
+    miniActive = false;
+    payOpen = false;
     if (success) {
         rep += cash / 50;
         onToast("UDANE WYJSCIE", pal::green);
@@ -361,7 +433,7 @@ void Sim::endNight(bool success) {
         int lost = cash / 2;
         cash -= lost;
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "ZŁAPANY - STRATA $%d", lost);
+        std::snprintf(buf, sizeof(buf), "ZLAPANY - STRATA $%d", lost);
         onToast(buf, pal::red);
         rep = clampf(rep - 10, 0, 10000);
     }
@@ -369,11 +441,20 @@ void Sim::endNight(bool success) {
     audio.play(success ? Sfx::Win : Sfx::Lose, 0.8f);
 }
 
-// Guest AI update.
+// Guest AI update. Guest positions are sprite top-left; home/seat targets are
+// sprite centers.
 static void updateGuest(Guest& g, const Sim& s, float dt, Rng& rng) {
-    (void)s;
     g.stateT += dt;
     g.frame += dt * 8.f;
+
+    // Sober up slowly (accumulate fractions so dt < 1s actually decays).
+    if (g.intox > 0) {
+        g.soberAcc += dt * 4.f;
+        while (g.soberAcc >= 1.f) {
+            g.soberAcc -= 1.f;
+            if (g.intox > 0) --g.intox;
+        }
+    }
 
     float speed = 30.f;
     if (g.fleeing) speed = 110.f;
@@ -385,18 +466,20 @@ static void updateGuest(Guest& g, const Sim& s, float dt, Rng& rng) {
     // Pick a new wander target periodically.
     if (g.state == GuestState::Wander && !g.fleeing && g.stateT > 2.0f) {
         g.stateT = 0.f;
-        g.homeX = g.x + rng.range(-64.f, 64.f);
-        g.homeY = g.y + rng.range(-48.f, 48.f);
-        // Clamp home to map.
-        g.homeX = clampf(g.homeX, 32.f, kWorldW - 64.f);
-        g.homeY = clampf(g.homeY, 32.f, kWorldH - 64.f);
-        // Sometimes go drink at the bar.
-        if (rng.chance(0.15f)) { g.state = GuestState::Drink; g.stateT = 0.f; }
-        // Sometimes sit at table.
-        if (rng.chance(0.10f)) { g.state = GuestState::Seat; g.stateT = 0.f; }
+        float cx = g.x + 16.f, cy = g.y + 16.f;
+        g.homeX = clampf(cx + rng.range(-64.f, 64.f), 32.f, kWorldW - 32.f);
+        g.homeY = clampf(cy + rng.range(-48.f, 48.f), 32.f, kWorldH - 32.f);
+        float r = rng.unit();
+        if (r < 0.15f) {
+            g.state = GuestState::Drink;
+            g.stateT = 0.f;
+        } else if (r < 0.25f) {
+            g.state = GuestState::Seat;
+            g.stateT = 0.f;
+        }
     }
 
-    if (g.state == GuestState::Seat && g.stateT > 8.f && rng.chance(0.02f)) {
+    if (g.state == GuestState::Seat && g.stateT > 8.f && rng.chance(0.5f * dt)) {
         g.state = GuestState::Wander;
         g.stateT = 0.f;
     }
@@ -405,17 +488,21 @@ static void updateGuest(Guest& g, const Sim& s, float dt, Rng& rng) {
         g.stateT = 0.f;
     }
 
+    auto blocked = [&](float x, float y) {
+        Rectf hit{x + 4.f, y + 4.f, 14.f, 14.f};
+        return s.collidesWithWalls(hit.x, hit.y, hit.w, hit.h) || hit.intersects(s.table);
+    };
+
     if (g.fleeing) {
         // Run away from player.
         float dx = g.x + 16.f - (s.px + 16.f);
         float dy = g.y + 16.f - (s.py + 16.f);
         float d = std::sqrt(dx * dx + dy * dy);
         if (d > 0.f) { dx /= d; dy /= d; }
-        g.x += dx * speed * dt;
-        g.y += dy * speed * dt;
-        // Clamp.
-        g.x = clampf(g.x, 0.f, kWorldW - 32.f);
-        g.y = clampf(g.y, 0.f, kWorldH - 32.f);
+        float nx = clampf(g.x + dx * speed * dt, 0.f, kWorldW - 32.f);
+        float ny = clampf(g.y + dy * speed * dt, 0.f, kWorldH - 32.f);
+        if (!blocked(nx, g.y)) g.x = nx;
+        if (!blocked(g.x, ny)) g.y = ny;
         return;
     }
 
@@ -423,24 +510,19 @@ static void updateGuest(Guest& g, const Sim& s, float dt, Rng& rng) {
     float dx = tx - (g.x + 16.f);
     float dy = ty - (g.y + 16.f);
     float d = std::sqrt(dx * dx + dy * dy);
-    if (d > 6.f) {
+    if (d > 4.f) {
         dx /= d; dy /= d;
-        float nx = g.x + dx * speed * dt;
-        float ny = g.y + dy * speed * dt;
-        // Simple wall avoidance: try x then y.
-        float hw = 14.f, hh = 14.f;
-        if (!s.collidesWithWalls(nx, g.y + 4.f, hw, hh)) g.x = nx;
-        if (!s.collidesWithWalls(g.x + 4.f, ny, hw, hh)) g.y = ny;
-        g.x = clampf(g.x, 0.f, kWorldW - 32.f);
-        g.y = clampf(g.y, 0.f, kWorldH - 32.f);
+        float nx = clampf(g.x + dx * speed * dt, 0.f, kWorldW - 32.f);
+        float ny = clampf(g.y + dy * speed * dt, 0.f, kWorldH - 32.f);
+        // Simple wall/table avoidance: try x then y.
+        if (!blocked(nx, g.y)) g.x = nx;
+        if (!blocked(g.x, ny)) g.y = ny;
     }
-
-    // Sober up slowly.
-    if (g.intox > 0) g.intox = (int)std::max(0, g.intox - (int)(dt * 4.f));
 }
 
 void Sim::updateNight(float dt) {
-    // Global inputs (also handled by App, but consume here for gameplay).
+    if (nightEnded || screen != Screen::Night) return;
+
     // Time.
     realAcc += dt * timeScale;
     while (realAcc >= 1.f) {
@@ -450,6 +532,12 @@ void Sim::updateNight(float dt) {
     if (gameMin >= kNightEndMin && !nightEnded && !escapeTriggered) {
         // Night over, forced evacuation.
         triggerEscape();
+        onToast("04:00 - KONIEC NOCY, ZWIJAMY SIE!", pal::gold);
+    }
+    if (!nightEnded && gameMin >= kNightEndMin + 60.f) {
+        // Still inside an hour after closing time: the police catch the player.
+        endNight(false);
+        return;
     }
 
     // Incidents: police shout.
@@ -461,25 +549,31 @@ void Sim::updateNight(float dt) {
                 policeShout = true;
                 shoutT = 7.f;
                 for (auto& g : guests) g.fleeing = true;
-                onToast("ALARM - PSY! GOSCIE UCIEKaja", pal::red);
+                onToast("ALARM - PSY! GOSCIE UCIEKAJA", pal::red);
             }
         }
     }
     if (policeShout) {
         shoutT -= dt;
-        if (shoutT <= 0.f) { policeShout = false; shoutT = 0.f; }
-        // Guests stop fleeing after shout ends.
-        for (auto& g : guests) {
-            if (!policeShout) g.fleeing = false;
+        if (shoutT <= 0.f) {
+            policeShout = false;
+            shoutT = 0.f;
+            // Guests stop fleeing after the shout ends (unless raid escape is on).
+            if (!escapeTriggered) {
+                for (auto& g : guests) g.fleeing = false;
+            }
         }
     }
 
-    // Player movement.
+    // Player movement (frozen while a modal menu/panel/mini-game is open).
     float dx = 0.f, dy = 0.f;
-    if (in.keyDown(GLFW_KEY_W) || in.keyDown(GLFW_KEY_UP)) dy = -1.f;
-    if (in.keyDown(GLFW_KEY_S) || in.keyDown(GLFW_KEY_DOWN)) dy = 1.f;
-    if (in.keyDown(GLFW_KEY_A) || in.keyDown(GLFW_KEY_LEFT)) dx = -1.f;
-    if (in.keyDown(GLFW_KEY_D) || in.keyDown(GLFW_KEY_RIGHT)) dx = 1.f;
+    const bool modalBefore = interactOpen || payOpen || miniActive;
+    if (!modalBefore) {
+        if (in.keyDown(GLFW_KEY_W) || in.keyDown(GLFW_KEY_UP)) dy = -1.f;
+        if (in.keyDown(GLFW_KEY_S) || in.keyDown(GLFW_KEY_DOWN)) dy = 1.f;
+        if (in.keyDown(GLFW_KEY_A) || in.keyDown(GLFW_KEY_LEFT)) dx = -1.f;
+        if (in.keyDown(GLFW_KEY_D) || in.keyDown(GLFW_KEY_RIGHT)) dx = 1.f;
+    }
     pMoving = (dx != 0.f || dy != 0.f);
     if (dx != 0.f && dy != 0.f) { float inv = 1.f / 1.41421356f; dx *= inv; dy *= inv; }
 
@@ -493,9 +587,11 @@ void Sim::updateNight(float dt) {
         if (escapeTriggered) speed *= 0.9f;
         float nx = px + dx * speed * dt;
         float ny = py + dy * speed * dt;
-        float hw = 12.f, hh = 12.f;
-        if (!playerCollides(nx, py + 4.f, hw, hh)) px = nx;
-        if (!playerCollides(px + 4.f, ny, hw, hh)) py = ny;
+        auto collides = [&](float x, float y) {
+            return playerCollides(x + 4.f, y + 4.f, 12.f, 12.f);
+        };
+        if (!collides(nx, py)) px = nx;
+        if (!collides(px, ny)) py = ny;
         px = clampf(px, 0.f, kWorldW - 32.f);
         py = clampf(py, 0.f, kWorldH - 32.f);
     }
@@ -511,25 +607,39 @@ void Sim::updateNight(float dt) {
     }
 
     // Interaction menu activation.
-    if (interactOpen) {
-        if (in.key(GLFW_KEY_UP) || in.key(GLFW_KEY_W)) { interactSel = (interactSel - 1 + 3) % 3; }
-        if (in.key(GLFW_KEY_DOWN) || in.key(GLFW_KEY_S)) { interactSel = (interactSel + 1) % 3; }
-        if (in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_SPACE)) {
+    if (interactOpen && interactIdx >= 0 && interactIdx < (int)guests.size()) {
+        if (in.key(GLFW_KEY_UP) || in.key(GLFW_KEY_W)) {
+            interactSel = (interactSel + 2) % 3;
+            audio.play(Sfx::Click, 0.4f);
+        }
+        if (in.key(GLFW_KEY_DOWN) || in.key(GLFW_KEY_S)) {
+            interactSel = (interactSel + 1) % 3;
+            audio.play(Sfx::Click, 0.4f);
+        }
+        int activate = -1;
+        if (in.key(GLFW_KEY_1) || in.key(GLFW_KEY_KP_1)) activate = 0;
+        else if (in.key(GLFW_KEY_2) || in.key(GLFW_KEY_KP_2)) activate = 1;
+        else if (in.key(GLFW_KEY_3) || in.key(GLFW_KEY_KP_3)) activate = 2;
+        else if (in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_KP_ENTER) || in.key(GLFW_KEY_SPACE))
+            activate = interactSel;
+
+        if (activate >= 0) {
             Guest& g = guests[interactIdx];
-            if (interactSel == 0) {
-                // Napoj (free shot): costs $5, raises intox, lowers resist.
+            if (activate == 0) {
+                // Napoj (free shot for guest): costs the house $5.
                 if (cash >= 5) {
                     cash -= 5;
-                    g.intox = clampf(g.intox + 30, 0, 100);
-                    g.resist = clampf(g.resist - 20, 0, 100);
-                    g.trust = clampf(g.trust + 8, 0, 100);
+                    g.intox = (int)clampf((float)g.intox + 30.f, 0.f, 100.f);
+                    g.resist = (int)clampf((float)g.resist - 20.f, 0.f, 100.f);
+                    g.trust = (int)clampf((float)g.trust + 8.f, 0.f, 100.f);
                     g.state = GuestState::Drink;
                     g.stateT = 0.f;
                     onToast("DARMOWY STRZAL PODANY", pal::pink);
+                    audio.play(Sfx::Chip, 0.5f);
                 } else {
                     onToast("BRAK GOTOWKI NA STRZAL", pal::red);
                 }
-            } else if (interactSel == 1) {
+            } else if (activate == 1) {
                 startMiniGame(interactIdx);
             } else {
                 closeInteract();
@@ -539,20 +649,21 @@ void Sim::updateNight(float dt) {
 
     // Mini-game.
     updateMini(dt);
-    if (miniActive && miniRevealed && (in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_SPACE) || in.key(GLFW_KEY_ESCAPE))) {
+    if (miniActive && miniRevealed &&
+        (in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_KP_ENTER) || in.key(GLFW_KEY_SPACE) ||
+         in.key(GLFW_KEY_ESCAPE))) {
         finishMini();
     }
 
-    // Payment phase collection (C near table).
-    if (!payOpen && !miniActive && !interactOpen) {
-        Rectf hit{px + 4.f, py + 4.f, 24.f, 24.f};
-        if (in.key(GLFW_KEY_C) && hit.intersects(table)) {
+    // Payment collection (C) works anywhere while the payment panel is open.
+    if (payOpen && !miniActive && !interactOpen) {
+        if (in.key(GLFW_KEY_C)) {
             collectPayment();
         }
     }
 
     // Trigger escape (X).
-    if (in.key(GLFW_KEY_X) && !escapeTriggered && !nightEnded) {
+    if (in.key(GLFW_KEY_X) && !escapeTriggered && !nightEnded && !interactOpen && !miniActive && !payOpen) {
         triggerEscape();
     }
 
@@ -563,7 +674,6 @@ void Sim::updateNight(float dt) {
     if (escapeTriggered && !nightEnded) {
         Rectf hit{px + 4.f, py + 4.f, 24.f, 24.f};
         if (hit.intersects(doors)) {
-            escaped = true;
             endNight(true);
         }
     }
@@ -571,30 +681,72 @@ void Sim::updateNight(float dt) {
 
 void Sim::updateDayAfter(float dt) {
     (void)dt;
+    auto tryBuy = [&](int idx) -> bool {
+        bool owned = idx == 0 ? hasBackpack : (idx == 1 ? rakeMagnet : jammer);
+        int cost = idx == 0 ? 300 : (idx == 1 ? 500 : 700);
+        const char* name = idx == 0 ? "WIEKSZY PLECAK" : (idx == 1 ? "MAGNES DO STOLA" : "ZAGLUSZACZ WI-FI");
+        if (owned) {
+            onToast("JUZ KUPIONE", pal::lavender);
+            return false;
+        }
+        if (cash < cost) {
+            onToast("BRAK GOTOWKI", pal::red);
+            return false;
+        }
+        cash -= cost;
+        if (idx == 0) hasBackpack = true;
+        else if (idx == 1) rakeMagnet = true;
+        else jammer = true;
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "KUPIONO: %s", name);
+        onToast(buf, pal::gold);
+        audio.play(Sfx::Chip, 0.6f);
+        return true;
+    };
+
     if (path == Path::None) {
-        if (in.key(GLFW_KEY_1)) path = Path::Underground;
-        if (in.key(GLFW_KEY_2)) path = Path::Prestige;
-        if (path != Path::None) onToast("SCIEZKA WBRANa", pal::gold);
+        bool chosen = false;
+        if (in.key(GLFW_KEY_1) || in.key(GLFW_KEY_KP_1)) {
+            path = Path::Underground;
+            chosen = true;
+        } else if (in.key(GLFW_KEY_2) || in.key(GLFW_KEY_KP_2)) {
+            path = Path::Prestige;
+            chosen = true;
+        }
+        if (chosen) {
+            onToast(path == Path::Underground ? "SCIEZKA: UNDERGROUND" : "SCIEZKA: PRESTIZ", pal::gold);
+            audio.play(Sfx::Click, 0.7f);
+        }
     } else {
-        if (in.key(GLFW_KEY_K)) {
-            if (!hasBackpack && cash >= 300) {
-                cash -= 300; hasBackpack = true;
-                onToast("KUPIONO: WIEKSZY PLECAK", pal::gold);
-            } else if (!rakeMagnet && cash >= 500) {
-                cash -= 500; rakeMagnet = true;
-                onToast("KUPIONO: MAGNES DO STOLA", pal::gold);
-            } else if (!jammer && cash >= 700) {
-                cash -= 700; jammer = true;
-                onToast("KUPIONO: ZAGLUSZACZ WI-FI", pal::gold);
-            } else {
-                onToast("BRAK GOTOWKI / WSZYSTKO KUPIONE", pal::lavender);
+        if (in.key(GLFW_KEY_1) || in.key(GLFW_KEY_KP_1)) tryBuy(0);
+        else if (in.key(GLFW_KEY_2) || in.key(GLFW_KEY_KP_2)) tryBuy(1);
+        else if (in.key(GLFW_KEY_3) || in.key(GLFW_KEY_KP_3)) tryBuy(2);
+        else if (in.key(GLFW_KEY_K)) {
+            // Quick-buy: first unowned upgrade, in order.
+            bool anyUnowned = false;
+            bool bought = false;
+            const bool owned[3] = {hasBackpack, rakeMagnet, jammer};
+            const int costs[3] = {300, 500, 700};
+            for (int i = 0; i < 3; ++i) {
+                if (owned[i]) continue;
+                anyUnowned = true;
+                if (cash >= costs[i]) {
+                    tryBuy(i);
+                    bought = true;
+                    break;
+                }
             }
+            if (!anyUnowned) onToast("WSZYSTKO KUPIONE", pal::lavender);
+            else if (!bought) onToast("BRAK GOTOWKI", pal::red);
         }
     }
-    if ((in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_KP_ENTER)) && path != Path::None) {
-        startNight();
-        screen = Screen::Night;
-        audio.play(Sfx::Whoosh, 0.5f);
+    if (in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_KP_ENTER)) {
+        if (path != Path::None) {
+            startNight();
+            audio.play(Sfx::Whoosh, 0.5f);
+        } else {
+            onToast("NAJPIERW WYBIERZ SCIEZKE (1/2)", pal::lavender);
+        }
     }
 }
 
@@ -635,8 +787,8 @@ void Sim::drawWorld() {
     // Doors (exit).
     r.rect(doors.x, doors.y, doors.w, doors.h, pal::red);
     r.frame(doors.x, doors.y, doors.w, doors.h, pal::gold, 2.f);
-    r.textSh(FontId::Small, "WYJSCIE", doors.x + 2.f, doors.y + doors.y * 0.f + 4.f, pal::cream, hexc(0x0e0819));
-    r.text(FontId::Small, "WYJSCIE", doors.x + 4.f, doors.y + 30.f, pal::cream, 0.7f);
+    r.textSh(FontId::Small, "WYJSCIE", doors.x + doors.w * 0.5f, doors.y + 38.f, pal::cream, hexc(0x0e0819), 1.0f,
+             Align::Center);
 
     // Guests.
     for (const auto& g : guests) {
@@ -676,45 +828,54 @@ void Sim::drawHUD() {
     r.textSh(FontId::Big, repStr, 470.f - rw, 3.f, pal::lavender, hexc(0x0e0819), 1.0f);
     r.text(FontId::Big, repStr, 470.f - rw, 3.f, pal::lavender, 1.0f);
 
-    // Phase bar (thin) under time.
+    // Phase bar (thin) under time, with a dark backing so it stays readable
+    // over the bright casino floor.
     int phaseWidth = 400;
     float phasePct = clampf((float)cash / 1500.f, 0.f, 1.f);
     float pw = phasePct * phaseWidth;
+    std::string ph = phaseName();
+    float phW = r.textW(FontId::Small, ph);
+    r.rect(36.f, 17.f, phW + 12.f, 14.f, Color(14, 8, 25, 210));
     r.rect(40.f, 18.f, (float)phaseWidth, 5.f, pal::plum3);
     r.rect(40.f, 18.f, pw, 5.f, pal::gold);
-    r.text(FontId::Small, phaseName(), 40.f, 24.f, pal::lavender, 0.7f);
+    r.text(FontId::Small, ph, 40.f, 24.f, pal::cream, 1.0f);
 
-    // Controls hint.
-    r.text(FontId::Small, "WASD = RUCH   E = KONTAKT   C = PROWIZJA (PRZY STOLE)   X = ZWIJAM SIE   M = MUZYKA",
-           8.f, 256.f, pal::lavenderDim, 0.6f);
+    // Controls hint on a dark bottom strip.
+    r.rect(0.f, 250.f, 480.f, 20.f, pal::ink);
+    r.rect(0.f, 250.f, 480.f, 1.f, pal::plum4);
+    r.text(FontId::Small, "WASD = RUCH   E = KONTAKT   C = ODBIERZ PROWIZJE   X = ZWIJAM SIE   F1 = POMOC",
+           240.f, 257.f, pal::lavender, 1.0f, Align::Center);
 }
 
 void Sim::drawUI() {
     drawHUD();
+    if (interactOpen || payOpen || miniActive) {
+        r.rect(0.f, 32.f, 480.f, 218.f, Color(8, 4, 16, 150));
+    }
 
     // Interaction menu.
     if (interactOpen && interactIdx >= 0) {
         Guest& g = guests[interactIdx];
-        int mx = 160, my = 90, mw = 160, mh = 92;
+        int mx = 140, my = 88, mw = 200, mh = 98;
         r.rrect(mx + 2, my + 3, mw, mh, Color(3, 2, 8, 120));
         r.rrect(mx, my, mw, mh, pal::ink);
         r.rrect(mx + 1, my + 1, mw - 2, mh - 2, pal::gold3);
         r.rrect(mx + 2, my + 2, mw - 4, mh - 4, pal::plum2);
         r.textSh(FontId::Big, "KONTAKT", mx + 10, my + 8, pal::gold, hexc(0x0e0819));
         std::string cashStr = "KASA: $" + std::to_string(g.cash);
-        std::string riskStr = "RYZYKO: " + std::to_string(clampf(100 - g.resist, 0, 100)) + "%";
-        r.text(FontId::Small, cashStr, mx + 10, my + 24, pal::cream, 0.8f);
-        r.text(FontId::Small, riskStr, mx + 10, my + 34, g.resist < 40 ? pal::green : pal::lavender, 0.8f);
+        std::string riskStr = "RYZYKO: " + std::to_string((int)clampf(100.f - (float)g.resist, 0.f, 100.f)) + "%";
+        r.text(FontId::Small, cashStr, mx + 10, my + 24, pal::cream, 1.0f);
+        r.text(FontId::Small, riskStr, mx + 10, my + 34, g.resist < 40 ? pal::green : pal::lavender, 1.0f);
 
         const char* opts[3] = {"1. NAPOJ (DARMOWY STRZAL)", "2. ZAPROPOZUJ GRE", "3. ODEJDZ"};
         for (int i = 0; i < 3; ++i) {
             bool sel = (i == interactSel);
             Color tc = sel ? pal::gold : pal::cream;
-            r.textSh(FontId::Small, opts[i], mx + 14, my + 50 + i * 13, tc, hexc(0x0e0819), 0.8f);
-            if (sel) r.text(FontId::Small, ">>", mx + 6, my + 50 + i * 13, pal::gold, 0.8f);
+            r.textSh(FontId::Small, opts[i], mx + 14, my + 52 + i * 13, tc, hexc(0x0e0819), 1.0f);
+            if (sel) r.text(FontId::Small, ">>", mx + 6, my + 52 + i * 13, pal::gold, 1.0f);
         }
-        r.text(FontId::Small, "STRZalki/WASD = WBIERZ   ENTER = AKCEPTUJ   ESC = ZAMKNIJ",
-               mx + 8, my + mh - 9, pal::lavenderDim, 0.6f);
+        r.text(FontId::Small, "1/2/3 = WYBOR   ENTER = OK   ESC = ZAMKNIJ",
+               mx + mw * 0.5f, my + mh - 10, pal::lavender, 1.0f, Align::Center);
     }
 
     // Payment phase offer.
@@ -725,11 +886,11 @@ void Sim::drawUI() {
         r.rrect(mx + 1, my + 1, mw - 2, mh - 2, pal::gold3);
         r.rrect(mx + 2, my + 2, mw - 4, mh - 4, pal::plum2);
         r.textSh(FontId::Big, "POBIERZ PROWIZJE?", mx + 10, my + 8, pal::gold, hexc(0x0e0819));
-        r.text(FontId::Small, phaseName(), mx + 10, my + 28, pal::cream, 0.8f);
+        r.text(FontId::Small, phaseName(), mx + 10, my + 28, pal::cream, 1.0f);
         char buf[64];
         std::snprintf(buf, sizeof(buf), "+$%d DO KASY", payAmount);
         r.textSh(FontId::Big, buf, mx + 10, my + 40, pal::gold, hexc(0x0e0819));
-        r.text(FontId::Small, "C = ZBIERZ   ESC = ANULUJ", mx + 10, my + mh - 10, pal::lavenderDim, 0.6f);
+        r.text(FontId::Small, "C = ZBIERZ   ESC = ANULUJ", mx + 10, my + mh - 10, pal::lavender, 1.0f);
     }
 
     // Mini-game overlay.
@@ -739,46 +900,52 @@ void Sim::drawUI() {
 
     // Escape status.
     if (escapeTriggered && !nightEnded) {
-        r.textSh(FontId::Big, "EWAKUACJA - DO DRZWI!", 120.f, 130.f, pal::red, hexc(0x0e0819), 1.2f);
-        r.text(FontId::Big, "EWAKUACJA - DO DRZWI!", 120.f, 130.f, pal::red, 1.2f);
+        r.rrect(140.f, 126.f, 200.f, 34.f, Color(14, 8, 25, 220));
+        r.frame(140.f, 126.f, 200.f, 34.f, pal::red, 1.f);
+        r.textSh(FontId::Big, "EWAKUACJA - DO DRZWI!", 240.f, 131.f, pal::red, hexc(0x0e0819), 1.0f, Align::Center);
+        r.text(FontId::Big, "EWAKUACJA - DO DRZWI!", 240.f, 131.f, pal::red, 1.0f, Align::Center);
         char buf[64];
-        std::snprintf(buf, sizeof(buf), "TORBA CIĘZKA: %.0f%%", bagWeight * 100.f);
-        r.text(FontId::Small, buf, 160.f, 150.f, pal::cream, 0.8f);
+        std::snprintf(buf, sizeof(buf), "TORBA CIEZKA: %.0f%%", bagWeight * 100.f);
+        r.text(FontId::Small, buf, 240.f, 146.f, pal::cream, 1.0f, Align::Center);
     }
 }
 
 void Sim::drawMini() {
-    int cx = 240, cy = 110;
-    int cw = 100, ch = 130;
+    // Layout fits between the HUD phase strip (top) and the controls strip
+    // (bottom 250..270): cards y 56..168, labels 172..178, result 190..203,
+    // hint 210..216.
+    int cx = 240, cy = 56;
+    int cw = 90, ch = 112;
     // Two cards.
     auto drawCard = [&](int x, int y, int cardVal, bool reveal, const char* label) {
+        r.rrect(x + 2, y + 3, (float)cw, (float)ch, Color(3, 2, 8, 120));
         r.rrect(x, y, (float)cw, (float)ch, pal::ink);
         r.frame(x, y, (float)cw, (float)ch, pal::gold, 2.f);
         r.rect(x + 2, y + 2, cw - 4, ch - 4, pal::cream);
         if (reveal) {
             char rank[2] = {rankChar(cardVal), 0};
             char suit[2] = {suitChar(cardVal), 0};
-            Color suitCol = (cardVal & 1) ? pal::red : pal::ink;
-            r.textSh(FontId::Big, rank, x + 6, y + 8, suitCol, hexc(0x0e0819), 1.0f);
-            r.text(FontId::Big, rank, x + 6, y + 8, suitCol, 1.0f);
-            r.text(FontId::Small, suit, x + cw - 14, y + ch - 14, suitCol, 0.8f);
-            r.text(FontId::Small, suit, x + cw - 14, y + ch - 14, suitCol, 0.8f);
+            Color suitCol = (suit[0] == 'H' || suit[0] == 'D') ? pal::red : pal::ink;
+            r.text(FontId::Big, rank, x + 8, y + 8, suitCol, 1.4f);
+            r.text(FontId::Big, rank, x + cw * 0.5f, y + ch * 0.5f - 10, suitCol, 1.8f, Align::Center);
+            r.text(FontId::Small, suit, x + cw - 14, y + ch - 14, suitCol, 1.0f);
         } else {
-            r.textSh(FontId::Big, "?", x + cw * 0.5f - 4, y + ch * 0.5f - 6, pal::gold, hexc(0x0e0819));
+            r.text(FontId::Big, "?", x + cw * 0.5f, y + ch * 0.5f - 8, pal::gold3, 1.8f, Align::Center);
         }
-        r.text(FontId::Small, label, x + 2, y + ch + 2, pal::lavender, 0.7f);
+        r.text(FontId::Small, label, x + cw * 0.5f, y + ch + 4, pal::lavender, 1.0f, Align::Center);
     };
-    drawCard(cx - cw - 10, cy, miniPlayerCard, miniRevealed, "TY");
-    drawCard(cx + 10, cy, miniGuestCard, miniRevealed, "GOSC");
+    drawCard(cx - cw - 8, cy, miniPlayerCard, miniRevealed, "TY");
+    drawCard(cx + 8, cy, miniGuestCard, miniRevealed, "GOSC");
 
     if (miniRevealed) {
         const char* res = miniResult == 1 ? "WYGRANA" : (miniResult == -1 ? "PRZEGRANA" : "REMIS");
         Color rc = miniResult == 1 ? pal::green : (miniResult == -1 ? pal::red : pal::lavender);
-        r.textSh(FontId::Big, res, cx - 36, cy + ch + 24, rc, hexc(0x0e0819), 1.2f);
-        r.text(FontId::Big, res, cx - 36, cy + ch + 24, rc, 1.2f);
-        r.text(FontId::Small, "ENTER/SPACJA = NASTEPNA RUNDA   ESC = ZAMKNIJ", cx - 100, cy + ch + 46, pal::lavenderDim, 0.6f);
+        r.textSh(FontId::Big, res, cx, cy + ch + 22, rc, hexc(0x0e0819), 1.5f, Align::Center);
+        r.text(FontId::Big, res, cx, cy + ch + 22, rc, 1.5f, Align::Center);
+        r.text(FontId::Small, "ENTER / SPACJA / ESC = ZAMKNIJ", cx, cy + ch + 42, pal::cream, 1.0f,
+               Align::Center);
     } else {
-        r.text(FontId::Small, "TALIA...", cx - 20, cy + ch + 10, pal::lavenderDim, 0.7f);
+        r.text(FontId::Small, "TALIA...", cx, cy + ch + 22, pal::lavender, 1.0f, Align::Center);
     }
 }
 
@@ -797,16 +964,16 @@ void Sim::drawTitle() {
     r.text(FontId::Big, "HOUSE EDGE", 240.f, 58.f, pal::gold, 2.2f, Align::Center);
     r.hline(120.f, 360.f, 92.f, pal::gold3);
     r.hline(120.f, 360.f, 93.f, pal::ink);
-    r.text(FontId::Small, "TAKTYCZNY SYMULATOR SZMERANEGO KASYNA", 240.f, 106.f, pal::lavender, 0.8f, Align::Center);
-    r.text(FontId::Small, "PIXEL ART 32X32  *  OPENGL  *  NEAREST NEIGHBOR", 240.f, 116.f, pal::lavenderDim, 0.7f, Align::Center);
-    r.text(FontId::Small, "ZACZYNASZ Z ZEREM. ROZKRĘC ALGORITM, ZBIERAJ PROWIZJE, ZWIJ SIĘ PRZED POLICJA.",
-           240.f, 128.f, pal::cream, 0.7f, Align::Center);
+    r.text(FontId::Small, "TAKTYCZNY SYMULATOR SZMERANEGO KASYNA", 240.f, 106.f, pal::lavender, 1.0f, Align::Center);
+    r.text(FontId::Small, "PIXEL ART 32X32  *  OPENGL  *  NEAREST NEIGHBOR", 240.f, 116.f, pal::lavenderDim, 1.0f, Align::Center);
+    r.text(FontId::Small, "ZACZYNASZ Z ZEREM. ROZKREC ALGORYTM, ZBIERAJ PROWIZJE, ZWIJ SIE PRZED POLICJA.",
+           240.f, 128.f, pal::cream, 1.0f, Align::Center);
     // Player sprite preview.
     r.spr(texPlayerIdle, 224.f, 150.f);
-    r.text(FontId::Small, "GRACZ", 240.f, 186.f, pal::gold, 0.8f, Align::Center);
-    r.textSh(FontId::Big, "ENTER - START NOCY", 240.f, 214.f, pal::gold, hexc(0x0e0819), 1.2f, Align::Center);
-    r.text(FontId::Big, "ENTER - START NOCY", 240.f, 214.f, pal::gold, 1.2f, Align::Center);
-    r.text(FontId::Small, "ESC - WYJSCIE", 240.f, 240.f, pal::lavender, 0.9f, Align::Center);
+    r.text(FontId::Small, "GRACZ", 240.f, 186.f, pal::gold, 1.0f, Align::Center);
+    r.textSh(FontId::Big, "ENTER / KLIK - START NOCY", 240.f, 214.f, pal::gold, hexc(0x0e0819), 1.2f, Align::Center);
+    r.text(FontId::Big, "ENTER / KLIK - START NOCY", 240.f, 214.f, pal::gold, 1.2f, Align::Center);
+    r.text(FontId::Small, "ESC - WYJSCIE", 240.f, 240.f, pal::lavender, 1.0f, Align::Center);
 }
 
 void Sim::drawDayAfter() {
@@ -826,40 +993,43 @@ void Sim::drawDayAfter() {
 
     // Path choice.
     if (path == Path::None) {
-        r.text(FontId::Small, "WBIERZ SCIEZKE KARIERY:", 240.f, y, pal::cream, 0.8f, Align::Center);
+        r.text(FontId::Small, "WYBIERZ SCIEZKE KARIERY:", 240.f, y, pal::cream, 1.0f, Align::Center);
         y += 12;
         r.textSh(FontId::Big, "1. UNDERGROUND (ULICA)", 240.f - 100, y, pal::pink, hexc(0x0e0819), 0.9f, Align::Center);
         r.textSh(FontId::Big, "2. PRESTIZ (SALONY)", 240.f + 100, y, pal::cyan, hexc(0x0e0819), 0.9f, Align::Center);
         y += 34;
-        r.text(FontId::Small, "1 = UNDERGROUND   2 = PRESTIZ", 240.f, y, pal::lavenderDim, 0.7f, Align::Center);
+        r.text(FontId::Small, "1 = UNDERGROUND   2 = PRESTIZ", 240.f, y, pal::lavenderDim, 1.0f, Align::Center);
         y += 30;
     } else {
         const char* pname = path == Path::Underground ? "UNDERGROUND (ULICA)" : "PRESTIZ (SALONY)";
         std::snprintf(buf, sizeof(buf), "SCIEZKA: %s", pname);
-        r.text(FontId::Small, buf, 240.f, y, pal::gold, 0.8f, Align::Center);
+        r.text(FontId::Small, buf, 240.f, y, pal::gold, 1.0f, Align::Center);
         y += 22;
         // Upgrades.
-        r.text(FontId::Small, "ULEPSZENIA (KOSZT $):", 240.f, y, pal::cream, 0.8f, Align::Center);
+        r.text(FontId::Small, "ULEPSZENIA (WYBIERZ 1/2/3):", 240.f, y, pal::cream, 1.0f, Align::Center);
         y += 14;
         struct Upg { const char* name; int cost; bool owned; };
         Upg upgs[3] = {
-            {"WIĘKSZY PLECAK (-CIEZAR TORBY)", 300, hasBackpack},
+            {"WIEKSZY PLECAK (-CIEZAR TORBY)", 300, hasBackpack},
             {"MAGNES DO STOLA (+PROWIZJA)", 500, rakeMagnet},
             {"ZAGLUSZACZ WI-FI (ODPORNOSC NA PSY)", 700, jammer},
         };
-        for (auto& u : upgs) {
-            std::snprintf(buf, sizeof(buf), "%s  $%d", u.name, u.cost);
+        for (int i = 0; i < 3; ++i) {
+            const Upg& u = upgs[i];
+            std::snprintf(buf, sizeof(buf), "%d. %s  $%d", i + 1, u.name, u.cost);
             Color tc = u.owned ? pal::gold : ((cash >= u.cost) ? pal::cream : pal::lavenderDim);
-            r.text(FontId::Small, buf, 80.f, y, tc, 0.75f);
-            r.text(FontId::Small, u.owned ? "KUPIONE" : "KUP (K)", 360.f, y, pal::gold, 0.75f);
+            r.text(FontId::Small, buf, 56.f, y, tc, 1.0f);
+            r.text(FontId::Small, u.owned ? "KUPIONE" : "KUP", 388.f, y, u.owned ? pal::gold : pal::lavender, 1.0f);
             y += 14;
         }
         y += 8;
     }
 
-    r.textSh(FontId::Big, "ENTER - NASTEPNA NOC", 240.f, 238.f, pal::gold, hexc(0x0e0819), 1.0f, Align::Center);
-    r.text(FontId::Big, "ENTER - NASTEPNA NOC", 240.f, 238.f, pal::gold, 1.0f, Align::Center);
-    r.text(FontId::Small, "M = MUZYKA   ESC = MENU", 240.f, 260.f, pal::lavenderDim, 0.6f, Align::Center);
+    Color enterCol = path != Path::None ? pal::gold : pal::lavenderDim;
+    r.textSh(FontId::Big, "ENTER - NASTEPNA NOC", 240.f, 238.f, enterCol, hexc(0x0e0819), 1.0f, Align::Center);
+    r.text(FontId::Big, "ENTER - NASTEPNA NOC", 240.f, 238.f, enterCol, 1.0f, Align::Center);
+    r.text(FontId::Small, "1/2/3 = KUP ULEPSZENIE   K = NASTEPNY ZAKUP   F1 = POMOC", 240.f, 260.f,
+           pal::lavenderDim, 1.0f, Align::Center);
 }
 
 void Sim::update(float dt) {

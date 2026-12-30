@@ -7,7 +7,7 @@ SRCS := $(wildcard src/*.cpp) $(wildcard src/game/*.cpp)
 OBJS := $(patsubst src/%.cpp,build/obj/%.o,$(SRCS))
 DEPS := $(OBJS:.o=.d)
 
-.PHONY: all assets run selftest shots clean
+.PHONY: all assets run selftest shots live clean
 
 all: $(TARGET)
 
@@ -31,7 +31,10 @@ selftest: all
 	./$(TARGET) --selftest
 
 shots: all
-	./$(TARGET) --shots screenshots
+	./$(TARGET) --shots screenshots --seed 1
+
+live: all
+	python3 tools/playthrough.py --binary $(TARGET) --out build/live
 
 clean:
 	rm -rf build

@@ -186,7 +186,7 @@ bool Renderer::init() {
     font5Tex = loadTexture("font5.png");
     font3Tex = loadTexture("font3.png");
     titleBg = loadTexture("title_bg.png");
-    titleLogo = loadTexture("title_logo.png");
+    if (!findAsset("title_logo.png").empty()) titleLogo = loadTexture("title_logo.png");
     lobbyBg = loadTexture("lobby_bg.png");
     tableBg = loadTexture("table_bg.png");
 

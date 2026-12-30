@@ -3,9 +3,11 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <filesystem>
 #include <string>
 
 #include "app.h"
+#include "selftest.h"
 #include "gl.h"
 
 namespace {
@@ -14,9 +16,12 @@ struct Options {
     bool nosave = false;
     bool fresh = false;
     bool mute = false;
+    bool selftest = false;
     uint32_t seed = 0;
     bool seedSet = false;
     float autoQuit = 0.0f;
+    std::string shotsDir;    // if set: render title/night/dayafter shots and exit
+    std::string shotDir = "screenshots";  // F12 screenshot output directory
 };
 
 void printUsage() {
@@ -28,6 +33,9 @@ void printUsage() {
         "  --fresh     Ignore existing save data for this session\n"
         "  --mute      Start with sound muted\n"
         "  --seed N    Fixed RNG seed\n"
+        "  --selftest  Run headless input / gameplay self-test\n"
+        "  --shots DIR Render title/night/day-after screenshots and exit\n"
+        "  --shotdir D Directory for F12 screenshots (default: screenshots)\n"
         "  --seconds N Quit automatically after N seconds (smoke testing)\n"
         "  --help      Show this help\n");
 }
@@ -38,7 +46,14 @@ bool parseArgs(int argc, char** argv, Options& o) {
         if (a == "--nosave") o.nosave = true;
         else if (a == "--fresh") o.fresh = true;
         else if (a == "--mute") o.mute = true;
-        else if (a == "--help" || a == "-h") { printUsage(); std::exit(0); }
+        else if (a == "--selftest") o.selftest = true;
+        else if (a == "--shots") {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--shots requires a directory\n"); return false; }
+            o.shotsDir = argv[++i];
+        } else if (a == "--shotdir") {
+            if (i + 1 >= argc) { std::fprintf(stderr, "--shotdir requires a directory\n"); return false; }
+            o.shotDir = argv[++i];
+        } else if (a == "--help" || a == "-h") { printUsage(); std::exit(0); }
         else if (a == "--seed") {
             if (i + 1 >= argc) { std::fprintf(stderr, "--seed requires a number\n"); return false; }
             o.seed = (uint32_t)std::strtoul(argv[++i], nullptr, 10); o.seedSet = true;
@@ -125,6 +140,124 @@ void mouseButtonCallback(GLFWwindow* w, int button, int action, int mods) {
     }
 }
 
+bool ensureDir(const std::string& dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    return !ec;
+}
+
+int runShots(const std::string& dir, uint32_t seed) {
+    if (!glfwInit()) {
+        std::fprintf(stderr, "Failed to initialize GLFW\n");
+        return 1;
+    }
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+    GLFWwindow* win = glfwCreateWindow(480, 270, "house-edge-shots", nullptr, nullptr);
+    if (!win) {
+        std::fprintf(stderr, "Failed to create window (OpenGL 3.3 core required)\n");
+        glfwTerminate();
+        return 1;
+    }
+    glfwMakeContextCurrent(win);
+
+    App app;
+    glfwSetWindowUserPointer(win, &app);
+    if (!app.r.init()) {
+        std::fprintf(stderr, "Renderer initialization failed\n");
+        glfwDestroyWindow(win);
+        glfwTerminate();
+        return 1;
+    }
+    app.audio.init(true);
+    app.boot(true, seed, true, true);
+    ensureDir(dir);
+
+    bool ok = true;
+    auto capture = [&](const char* name) {
+        app.r.beginFrame();
+        app.draw();
+        ok = app.r.saveFbo(dir + "/" + name, 3) && ok;
+        app.r.endFrame(480, 270);
+        glfwSwapBuffers(win);
+    };
+    auto step = [&](float dt = 1.0f / 60.0f) {
+        app.update(dt);
+        app.in.clearEdges();
+    };
+    auto tap = [&](int key) {
+        app.in.pressed[key] = true;
+        app.in.down[key] = true;
+        step();
+        app.in.down[key] = false;
+    };
+    auto advance = [&](int frames, float dt = 1.0f / 60.0f) {
+        for (int i = 0; i < frames; ++i) step(dt);
+    };
+
+    // Title (finish the boot fade first).
+    app.update(0.4f);
+    app.fade = 0.0f;
+    app.fadeDir = 0;
+    capture("title.png");
+
+    // Help overlay.
+    tap(GLFW_KEY_F1);
+    app.in.clearEdges();
+    capture("help.png");
+    tap(GLFW_KEY_ESCAPE);
+
+    // Night.
+    tap(GLFW_KEY_ENTER);
+    app.fade = 0.0f;
+    app.fadeDir = 0;
+    step();
+    capture("night.png");
+
+    // Interaction menu at the default spawn.
+    tap(GLFW_KEY_E);
+    capture("interact.png");
+
+    // Mini-game: start with key 2, advance to the reveal, capture.
+    tap(GLFW_KEY_2);
+    advance(70, 1.0f / 60.0f);
+    capture("mini.png");
+
+    // Finish the mini-game -> payment offer.
+    tap(GLFW_KEY_ENTER);
+    capture("pay.png");
+
+    // Collect the payment, then trigger the escape.
+    tap(GLFW_KEY_C);
+    tap(GLFW_KEY_X);
+    capture("escape.png");
+
+    // Walk right then down through the real doors to reach the day-after
+    // screen (no teleporting).
+    app.in.down[GLFW_KEY_D] = true;
+    for (int i = 0; i < 400 && app.screen == AppScreen::Night; ++i) step();
+    app.in.down[GLFW_KEY_D] = false;
+    app.in.down[GLFW_KEY_S] = true;
+    for (int i = 0; i < 140 && app.screen == AppScreen::Night; ++i) step();
+    app.in.down[GLFW_KEY_S] = false;
+    advance(2);
+    capture("dayafter.png");
+
+    // Path chosen + upgrades visible with some cash to buy.
+    tap(GLFW_KEY_1);
+    app.sim.cash = 900;
+    advance(2);
+    capture("dayafter_path.png");
+
+    app.audio.shutdown();
+    app.r.shutdown();
+    glfwDestroyWindow(win);
+    glfwTerminate();
+    return ok ? 0 : 1;
+}
+
 int runGame(const Options& opts, uint32_t seed) {
     if (!glfwInit()) {
         std::fprintf(stderr, "Failed to initialize GLFW\n");
@@ -163,6 +296,7 @@ int runGame(const Options& opts, uint32_t seed) {
         return 1;
     }
     app.audio.init(true);
+    app.shotDir = opts.shotDir;
     app.boot(opts.fresh, seed, opts.nosave, opts.mute);
 
     double last = glfwGetTime();
@@ -184,6 +318,13 @@ int runGame(const Options& opts, uint32_t seed) {
         if (fbW > 0 && fbH > 0) {
             app.r.beginFrame();
             app.draw();
+            if (app.shotRequested) {
+                app.shotRequested = false;
+                ensureDir(app.shotDir);
+                char name[64];
+                std::snprintf(name, sizeof(name), "shot_%04d.png", app.shotCounter++);
+                app.r.saveFbo(app.shotDir + "/" + name, 3);
+            }
             app.r.endFrame(fbW, fbH);
             glfwSwapBuffers(win);
         }
@@ -206,5 +347,12 @@ int main(int argc, char** argv) {
     if (!parseArgs(argc, argv, opts)) return 2;
     if (!opts.seedSet) opts.seed = 0x5EED1234u;
     uint32_t seed = opts.seedSet ? opts.seed : (uint32_t)std::time(nullptr) ^ 0x9E3779B9u;
+
+    if (opts.selftest) {
+        return runSelfTest(seed);
+    }
+    if (!opts.shotsDir.empty()) {
+        return runShots(opts.shotsDir, seed);
+    }
     return runGame(opts, seed);
 }
