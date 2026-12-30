@@ -82,7 +82,7 @@ without re-discovering everything from scratch.
 --------------------------------------------------------------------------------
 2. HOW TO BUILD, RUN AND TEST
 --------------------------------------------------------------------------------
-cd /home/lockin/Dev/casinoopengl
+cd /path/to/casinoopengl
 make                 # builds build/app
 make run             # builds and runs the game
 ./build/app          # run directly
