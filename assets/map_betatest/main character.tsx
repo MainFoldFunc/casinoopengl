@@ -2,6 +2,6 @@
 <tileset version="1.10" tiledversion="1.12.2" name="main character" tilewidth="32" tileheight="32" tilecount="1" columns="0">
  <grid orientation="orthogonal" width="1" height="1"/>
  <tile id="0">
-  <image source="../characters/main character/player_base2.png" width="32" height="32"/>
+  <image source="player_base2.png" width="32" height="32"/>
  </tile>
 </tileset>
