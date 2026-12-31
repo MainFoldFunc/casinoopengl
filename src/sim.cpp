@@ -1,11 +1,15 @@
 #include "sim.h"
 #include "app.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <map>
 
 #include "audio.h"
+#include "tmx.h"
 
 namespace {
 
@@ -25,41 +29,119 @@ char suitChar(int s) {
     return k[s & 3];
 }
 
-// Seat centers (guest sprite center) around the card table. The first six are
-// occupied at the start of every night; every guest has a valid seat target.
-struct SeatPos {
-    float cx, cy;
+std::string baseNameOf(const std::string& path) {
+    size_t slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? path : path.substr(slash + 1);
+}
+
+struct ResolvedTile {
+    std::string source;
+    std::string tilesetName;
+    int srcX = 0, srcY = 0, srcW = 0, srcH = 0;
+    bool valid = false;
 };
-const SeatPos kSeats[10] = {
-    {392.f, 338.f},  // 0: bottom-left, right next to the player spawn
-    {452.f, 338.f},  // 1: bottom-right
-    {334.f, 248.f},  // 2: left-top
-    {334.f, 300.f},  // 3: left-bottom
-    {514.f, 248.f},  // 4: right-top
-    {514.f, 300.f},  // 5: right-bottom
-    {430.f, 198.f},  // 6: top-left
-    {484.f, 198.f},  // 7: top-right
-    {300.f, 270.f},  // 8: far left
-    {540.f, 270.f},  // 9: far right
-};
+
+// Resolves a global tile id to its image (single-image atlas or image collection).
+ResolvedTile resolveTile(const TmxMap& map, unsigned gid) {
+    ResolvedTile out;
+    if (!gid) return out;
+    const TmxTileset* best = nullptr;
+    for (const auto& ts : map.tilesets) {
+        if (gid >= (unsigned)ts.firstgid && (!best || ts.firstgid > best->firstgid)) best = &ts;
+    }
+    if (!best) return out;
+    int local = (int)gid - best->firstgid;
+    auto it = best->tileImages.find(local);
+    if (it != best->tileImages.end()) {
+        const TmxTileImage& ti = it->second;
+        out.source = ti.source;
+        out.tilesetName = best->name;
+        out.srcW = ti.width > 0 ? ti.width : best->tileWidth;
+        out.srcH = ti.height > 0 ? ti.height : best->tileHeight;
+        out.valid = !out.source.empty();
+        return out;
+    }
+    if (!best->imageSource.empty()) {
+        int cols = best->columns > 0 ? best->columns : 1;
+        if (cols <= 0) cols = 1;
+        int tx = local % cols;
+        int ty = local / cols;
+        out.source = best->imageSource;
+        out.tilesetName = best->name;
+        out.srcX = tx * best->tileWidth;
+        out.srcY = ty * best->tileHeight;
+        out.srcW = best->tileWidth;
+        out.srcH = best->tileHeight;
+        out.valid = out.srcW > 0 && out.srcH > 0;
+    }
+    return out;
+}
+
+// Converts a Tiled tile object into a world-space sprite. Tiled tile objects
+// use a bottom-left anchor at (object.x, object.y) and rotate clockwise around
+// that pivot, so rotated objects keep a well-defined axis-aligned bound rect.
+void buildObjectSprite(const TmxObject& o, const ResolvedTile& tr, MapSprite& s) {
+    s.source = tr.source;
+    s.srcX = tr.srcX;
+    s.srcY = tr.srcY;
+    s.srcW = tr.srcW;
+    s.srcH = tr.srcH;
+    float sw = o.width > 0.f ? o.width : (float)tr.srcW;
+    float sh = o.height > 0.f ? o.height : (float)tr.srcH;
+    int turns = ((int)std::lround(o.rotation / 90.f) % 4 + 4) % 4;
+    if (turns == 0) {
+        s.x = o.x;
+        s.y = o.y - sh;
+        s.w = sw;
+        s.h = sh;
+    } else if (turns == 1) {
+        s.x = o.x;
+        s.y = o.y;
+        s.w = sh;
+        s.h = sw;
+    } else if (turns == 2) {
+        s.x = o.x - sw;
+        s.y = o.y;
+        s.w = sw;
+        s.h = sh;
+    } else {
+        s.x = o.x - sh;
+        s.y = o.y - sw;
+        s.w = sh;
+        s.h = sw;
+    }
+    s.rotation = o.rotation;
+}
+
+void drawMapSprite(Renderer& r, const MapSprite& s, Color tint) {
+    if (s.tex.id == 0 || s.tex.w <= 0 || s.tex.h <= 0 || s.srcW <= 0 || s.srcH <= 0) return;
+    float iw = 1.f / (float)s.tex.w;
+    float ih = 1.f / (float)s.tex.h;
+    float u0 = (float)s.srcX * iw;
+    float v0 = (float)s.srcY * ih;
+    float u1 = (float)(s.srcX + s.srcW) * iw;
+    float v1 = (float)(s.srcY + s.srcH) * ih;
+    int turns = ((int)std::lround(s.rotation / 90.f) % 4 + 4) % 4;
+    if (turns == 0) {
+        r.quad(s.tex, s.x, s.y, s.w, s.h, u0, v0, u1, v1, tint);
+    } else {
+        r.quadRot(s.tex, s.x, s.y, s.w, s.h, u0, v0, u1, v1, turns, tint);
+    }
+}
 
 }  // namespace
 
 Sim::Sim(Renderer& rr, Audio& au, Input& ii) : r(rr), audio(au), in(ii) {
-    // Default spawn point inside the salon (open floor, clear of the table).
-    px = kSpawnX;
-    py = kSpawnY;
+    // Fallback table; generateMap() replaces it with the Tiled "meble" tile.
+    table = {256.f, 75.f, 128.f, 85.f};
+    bar = {};
 
-    // Table in the center of the salon.
-    table = {360.f, 230.f, 128.f, 85.f};
-
-    // Bar in the kitchen.
-    bar = {96.f, 104.f, 64.f, 24.f};
-
-    // Main exit doors in the bottom-right (entry/entryway).
-    doors = {784.f, 440.f, 40.f, 96.f};
+    // Exit doors on the right wall, vertically centred (in-bounds for 20x15).
+    doors = {592.f, 200.f, 48.f, 80.f};
 
     generateMap();
+    px = spawnX;
+    py = spawnY;
     spawnGuests();
 }
 
@@ -69,87 +151,186 @@ void Sim::loadTextures() {
     texPlayerWalk[1] = r.loadTexture("player_walk/walking_animation/player_base2.png");
     texPlayerWalk[2] = r.loadTexture("player_walk/walking_animation/player_base3.png");
     texPlayerWalk[3] = r.loadTexture("player_walk/walking_animation/player_base4.png");
-    for (int i = 0; i < 6; ++i) {
-        char name[64];
-        std::snprintf(name, sizeof(name), "map_building_elements/floor_tile%d.png", i + 1);
-        texFloor[i] = r.loadTexture(name);
+
+    std::map<std::string, Texture> cache;
+    auto texFor = [&](const std::string& source) -> Texture {
+        if (source.empty()) return Texture{};
+        auto it = cache.find(source);
+        if (it != cache.end()) return it->second;
+        Texture t = r.loadTexture(source);
+        cache[source] = t;
+        return t;
+    };
+    for (auto& s : floorSprites) s.tex = texFor(s.source);
+    for (auto& s : furnitureSprites) s.tex = texFor(s.source);
+    for (auto& s : decalSprites) s.tex = texFor(s.source);
+
+    std::string npcSource[3];
+    for (const auto& n : npcSpawns) {
+        if (n.variant >= 0 && n.variant < 3 && npcSource[n.variant].empty()) {
+            npcSource[n.variant] = n.source;
+        }
     }
-    texTable = r.loadTexture("map_building_elements/card_table.png");
+    for (int i = 0; i < 3; ++i) {
+        if (!npcSource[i].empty()) {
+            texNpc[i] = texFor(npcSource[i]);
+        } else {
+            char name[64];
+            std::snprintf(name, sizeof(name), "npc/npc_%d_base.png", i + 1);
+            texNpc[i] = texFor(name);
+        }
+    }
 }
 
 void Sim::generateMap() {
+    floorSprites.clear();
+    furnitureSprites.clear();
+    decalSprites.clear();
+    npcSpawns.clear();
     walls.clear();
+    table = {256.f, 75.f, 128.f, 85.f};
+    spawnX = kSpawnX;
+    spawnY = kSpawnY;
 
-    auto addWall = [&](float x, float y, float w, float h) {
-        walls.push_back({x, y, w, h});
-    };
+    std::string tmxPath = findAsset("map_betatest/mapa_beta_test.tmx");
+    TmxMap map;
+    if (!tmxPath.empty() && loadTmxMap(tmxPath, map)) {
+        // Tile layers: "meble" is the furniture layer, the rest is the floor.
+        // Tiled anchors a tile image's bottom-left corner to the cell's
+        // bottom-left, which matters for the 128x85 card table tile.
+        for (const auto& layer : map.tileLayers) {
+            bool isFurniture = layer.name.find("meble") != std::string::npos;
+            for (int ty = 0; ty < layer.height; ++ty) {
+                for (int tx = 0; tx < layer.width; ++tx) {
+                    unsigned gid = layer.gids[(size_t)ty * (size_t)layer.width + (size_t)tx];
+                    if (!gid) continue;
+                    ResolvedTile tr = resolveTile(map, gid);
+                    if (!tr.valid) continue;
+                    MapSprite s;
+                    s.source = tr.source;
+                    s.srcX = tr.srcX;
+                    s.srcY = tr.srcY;
+                    s.srcW = tr.srcW;
+                    s.srcH = tr.srcH;
+                    s.w = (float)tr.srcW;
+                    s.h = (float)tr.srcH;
+                    s.x = (float)tx * (float)map.tileWidth;
+                    s.y = (float)(ty + 1) * (float)map.tileHeight - s.h;
+                    if (isFurniture) {
+                        furnitureSprites.push_back(s);
+                        std::string base = baseNameOf(tr.source);
+                        if (base.find("card_table") != std::string::npos || tr.tilesetName == "Meble") {
+                            table = {s.x, s.y, s.w, s.h};
+                        } else {
+                            walls.push_back({s.x, s.y, s.w, s.h});
+                        }
+                    } else {
+                        floorSprites.push_back(s);
+                    }
+                }
+            }
+        }
 
-    // Outer border walls.
-    addWall(0, 0, kWorldW, 16.f);
-    addWall(0, kWorldH - 16.f, kWorldW, 16.f);
-    addWall(0, 0, 16.f, kWorldH);
-    addWall(kWorldW - 16.f, 0, 16.f, kWorldH);
+        // Object layers: "npcty" has NPCs + the player spawn, "decale" has decals.
+        bool foundPlayer = false;
+        float mapPlayerX = 0.f, mapPlayerY = 0.f;
+        for (const auto& ol : map.objectLayers) {
+            bool isNpc = ol.name.find("npc") != std::string::npos;
+            bool isDecal = ol.name.find("decal") != std::string::npos;
+            if (!isNpc && !isDecal) continue;
+            for (const auto& o : ol.objects) {
+                if (!o.gid) continue;
+                ResolvedTile tr = resolveTile(map, o.gid);
+                if (!tr.valid) continue;
+                MapSprite s;
+                buildObjectSprite(o, tr, s);
+                if (isNpc) {
+                    std::string base = baseNameOf(tr.source);
+                    bool isPlayer = base.find("player") != std::string::npos ||
+                                    tr.tilesetName == "main character";
+                    if (isPlayer) {
+                        if (!foundPlayer) {
+                            mapPlayerX = s.x;
+                            mapPlayerY = s.y;
+                            foundPlayer = true;
+                        }
+                    } else {
+                        NpcSpawn n;
+                        n.cx = s.x + s.w * 0.5f;
+                        n.cy = s.y + s.h * 0.5f;
+                        n.topX = s.x;
+                        n.topY = s.y;
+                        if (base.find("npc_2") != std::string::npos) n.variant = 1;
+                        else if (base.find("npc_3") != std::string::npos) n.variant = 2;
+                        else n.variant = 0;
+                        n.source = tr.source;
+                        npcSpawns.push_back(n);
+                    }
+                } else {
+                    decalSprites.push_back(s);
+                }
+            }
+        }
+        if (foundPlayer) {
+            spawnX = mapPlayerX;
+            spawnY = mapPlayerY;
+        } else {
+            spawnX = table.x + table.w * 0.5f - 16.f;
+            spawnY = table.y + table.h - 28.f;
+        }
+    } else {
+        spawnX = table.x + table.w * 0.5f - 16.f;
+        spawnY = table.y + table.h - 28.f;
+    }
 
-    // Interior walls forming rooms (salons / kuchnia / przedpokoj / balkon / wejscie).
-    // Kitchen (top-left) walls.
-    addWall(64.f, 64.f, 192.f, 16.f);
-    addWall(64.f, 80.f, 16.f, 112.f);
-    addWall(240.f, 80.f, 16.f, 112.f);
-    // Kitchen door opening left open.
-
-    // Hallway / bathroom (top-right) walls.
-    addWall(576.f, 64.f, 192.f, 16.f);
-    addWall(752.f, 80.f, 16.f, 112.f);
-    addWall(576.f, 80.f, 16.f, 112.f);
-
-    // Salon dividing walls / pillars.
-    addWall(256.f, 160.f, 16.f, 96.f);
-    addWall(560.f, 160.f, 16.f, 96.f);
-    addWall(256.f, 416.f, 16.f, 96.f);
-    addWall(560.f, 416.f, 16.f, 96.f);
-
-    // Balcony railing (bottom-left).
-    addWall(64.f, 416.f, 160.f, 16.f);
-    addWall(64.f, 432.f, 16.f, 64.f);
-    addWall(208.f, 432.f, 16.f, 64.f);
-
-    // Entry corridor walls (bottom-right) leading to doors.
-    addWall(576.f, 416.f, 160.f, 16.f);
-    addWall(736.f, 432.f, 16.f, 64.f);
-    // Doors opening handled separately (doors rect is passable when escaping).
-
-    // A couple of interior pillars in the salon.
-    addWall(384.f, 200.f, 20.f, 20.f);
-    addWall(440.f, 300.f, 20.f, 20.f);
+    // Safety: if the map player object would start inside solid geometry,
+    // nudge the spawn down until the feet hitbox is clear.
+    for (int i = 0; i < 128; ++i) {
+        Rectf hb = playerHitbox(spawnX, spawnY);
+        if (!playerCollides(hb.x, hb.y, hb.w, hb.h)) break;
+        spawnY += 0.5f;
+    }
 }
 
 void Sim::spawnGuests() {
     guests.clear();
-    // A handful of guests anchored in different rooms / around the table.
-    // homeX/homeY are CENTER coordinates; sprite top-left is center - 16.
-    const int kCount = 10;
-    float anchorsX[10] = {410, 460, 390, 430, 140, 160, 660, 690, 150, 680};
-    float anchorsY[10] = {250, 270, 330, 290, 130, 150, 130, 150, 460, 460};
-    for (int i = 0; i < kCount; ++i) {
+    // Guests are anchored at the Tiled NPC tile objects around the table.
+    // homeX/homeY/seatX/seatY are CENTER coordinates; sprite top-left is center - 16.
+    static const Color cols[10] = {
+        pal::pink, pal::cyan, pal::mint, pal::gold, pal::lavender,
+        hexc(0xff8a65), hexc(0x64b5f6), hexc(0xffab40), hexc(0xce93d8), hexc(0x80deea),
+    };
+    for (size_t i = 0; i < npcSpawns.size(); ++i) {
+        const NpcSpawn& n = npcSpawns[i];
+        int ii = (int)i;
         Guest g;
-        g.homeX = anchorsX[i];
-        g.homeY = anchorsY[i];
-        g.x = anchorsX[i] - 16.f;
-        g.y = anchorsY[i] - 16.f;
-        g.seatX = (int)kSeats[i].cx;
-        g.seatY = (int)kSeats[i].cy;
-        g.resist = 30 + (i * 7) % 55;   // 30..~84
+        g.homeX = n.cx;
+        g.homeY = n.cy;
+        g.x = n.topX;
+        g.y = n.topY;
+        g.seatX = n.cx;
+        g.seatY = n.cy;
+        g.sprite = n.variant;
+        g.resist = 30 + (ii * 7) % 55;   // 30..~84
         g.intox = 0;
-        g.ego = 35 + (i * 11) % 50;     // 35..~84
-        g.trust = 50 + (i * 9) % 40;
-        g.cash = 20 + (i * 13) % 90;    // 20..~110
-        g.bankLimit = 100 + (i * 37) % 200;
-        // Distinct pastel-ish pixel colors.
-        static const Color cols[10] = {
-            pal::pink, pal::cyan, pal::mint, pal::gold, pal::lavender,
-            hexc(0xff8a65), hexc(0x64b5f6), hexc(0xffab40), hexc(0xce93d8), hexc(0x80deea),
-        };
-        g.col = cols[i];
+        g.ego = 35 + (ii * 11) % 50;     // 35..~84
+        g.trust = 50 + (ii * 9) % 40;
+        g.cash = 20 + (ii * 13) % 90;    // 20..~110
+        g.bankLimit = 100 + (ii * 37) % 200;
+        g.col = cols[i % 10];
+        guests.push_back(g);
+    }
+    if (guests.empty()) {
+        // Map failed to load: keep the game playable with one fallback guest.
+        Guest g;
+        g.homeX = table.x + table.w * 0.5f;
+        g.homeY = table.y + table.h + 24.f;
+        g.x = g.homeX - 16.f;
+        g.y = g.homeY - 16.f;
+        g.seatX = g.homeX;
+        g.seatY = g.homeY;
+        g.sprite = 0;
+        g.col = cols[0];
         guests.push_back(g);
     }
 }
@@ -181,16 +362,18 @@ void Sim::startNight() {
     payAmount = 0;
     incidentT = 0.f;
     bagWeight = 0.f;
-    px = kSpawnX;
-    py = kSpawnY;
+    px = spawnX;
+    py = spawnY;
     pDir = 1;
     pMoving = false;
     pAnim = 0.f;
-    // Reposition guests around their anchors / table and refresh their stats
-    // for the new night (fresh crowd so guests cannot stay broke forever).
+    // Reposition guests around their Tiled map anchors / table and refresh
+    // their stats for the new night (fresh crowd so guests cannot stay broke).
     for (size_t i = 0; i < guests.size(); ++i) {
         Guest& g = guests[i];
         int ii = (int)i;
+        g.homeX = g.seatX;
+        g.homeY = g.seatY;
         g.x = clampf(g.homeX - 16.f + fxRng.range(-16.f, 16.f), 16.f, kWorldW - 48.f);
         g.y = clampf(g.homeY - 16.f + fxRng.range(-16.f, 16.f), 16.f, kWorldH - 48.f);
         g.resist = 30 + (ii * 7) % 55;
@@ -203,17 +386,15 @@ void Sim::startNight() {
         g.stateT = 0.f;
         g.fleeing = false;
         g.soberAcc = 0.f;
-        g.seatX = (int)kSeats[i].cx;
-        g.seatY = (int)kSeats[i].cy;
     }
-    // Place the first six guests at the table seats (bottom seats included,
-    // so there is someone within interaction range of the player spawn).
-    int nSeats = (int)guests.size() < 6 ? (int)guests.size() : 6;
-    for (int i = 0; i < nSeats; ++i) {
-        guests[i].x = kSeats[i].cx - 16.f;
-        guests[i].y = kSeats[i].cy - 16.f;
-        guests[i].state = GuestState::Seat;
-        guests[i].stateT = 0.f;
+    // Start the night with every guest seated exactly at its Tiled NPC object
+    // position (the map already places 7 NPCs around the table, player south).
+    for (auto& g : guests) {
+        g.x = g.seatX - 16.f;
+        g.y = g.seatY - 16.f;
+        g.state = GuestState::Seat;
+        g.stateT = 0.f;
+        g.fleeing = false;
     }
 }
 
@@ -588,7 +769,8 @@ void Sim::updateNight(float dt) {
         float nx = px + dx * speed * dt;
         float ny = py + dy * speed * dt;
         auto collides = [&](float x, float y) {
-            return playerCollides(x + 4.f, y + 4.f, 12.f, 12.f);
+            Rectf hb = playerHitbox(x, y);
+            return playerCollides(hb.x, hb.y, hb.w, hb.h);
         };
         if (!collides(nx, py)) px = nx;
         if (!collides(px, ny)) py = ny;
@@ -755,49 +937,46 @@ void Sim::drawWorld() {
     float camY = clampf(135.f - py, 270.f - kWorldH, 0.f);
     r.setCam(camX, camY);
 
-    // Floor tiles across the whole map.
-    for (int ty = 0; ty < kMapH; ++ty) {
-        for (int tx = 0; tx < kMapW; ++tx) {
-            float wx = tx * kTile;
-            float wy = ty * kTile;
-            // Cull to screen.
-            float sx = wx + camX;
-            float sy = wy + camY;
-            if (sx < -kTile || sx > 480 || sy < -kTile || sy > 270) continue;
-            const Texture& t = texFloor[(tx * 7 + ty * 3) % 6];
-            // Warm tint for floor.
-            r.region(t, 0, 0, (float)t.w, (float)t.h, wx, wy, mixc(pal::cream, pal::plum3, 0.3f));
-        }
+    auto visible = [&](const MapSprite& s) {
+        float sx = s.x + camX;
+        float sy = s.y + camY;
+        return sx < (float)VW && sx + s.w > 0.f && sy < (float)VH && sy + s.h > 0.f;
+    };
+
+    // Floor tile layer from Tiled.
+    for (const auto& s : floorSprites) {
+        if (visible(s)) drawMapSprite(r, s, Color());
     }
 
-    // Walls.
-    for (const auto& wl : walls) {
-        r.rect(wl.x, wl.y, wl.w, wl.h, pal::plum2);
-        r.rect(wl.x, wl.y, wl.w, 2.f, pal::plum4);
-    }
-
-    // Bar.
-    r.rect(bar.x, bar.y, bar.w, bar.h, hexc(0x8e44ad));
-    r.rect(bar.x, bar.y, bar.w, 2.f, pal::pink);
-
-    // Table.
-    r.region(texTable, 0, 0, (float)texTable.w, (float)texTable.h, table.x, table.y);
-    r.frame(table.x, table.y, table.w, table.h, pal::gold3, 2.f);
-
-    // Doors (exit).
+    // Exit doors on the right wall (in bounds for the 20x15 map).
     r.rect(doors.x, doors.y, doors.w, doors.h, pal::red);
     r.frame(doors.x, doors.y, doors.w, doors.h, pal::gold, 2.f);
     r.textSh(FontId::Small, "WYJSCIE", doors.x + doors.w * 0.5f, doors.y + 38.f, pal::cream, hexc(0x0e0819), 1.0f,
              Align::Center);
 
-    // Guests.
+    // Furniture layer ("meble", includes the card table) and decal objects.
+    for (const auto& s : furnitureSprites) {
+        if (visible(s)) drawMapSprite(r, s, Color());
+    }
+    for (const auto& s : decalSprites) {
+        if (visible(s)) drawMapSprite(r, s, Color());
+    }
+
+    // Guests (NPC sprites from the Tiled tileset, one per map NPC object).
     for (const auto& g : guests) {
-        Color c = guestColor(g);
-        float bx = g.x + 4.f, by = g.y + 4.f;
-        r.rect(bx, by, 24.f, 24.f, c);
-        r.frame(bx, by, 24.f, 24.f, hexc(0x0e0819), 1.f);
-        // little face dot
-        r.rect(bx + 8.f, by + 8.f, 2.f, 2.f, hexc(0x0e0819));
+        int variant = g.sprite;
+        if (variant < 0 || variant > 2) variant = 0;
+        const Texture& tex = texNpc[variant];
+        if (tex.id != 0) {
+            Color tint = mixc(Color(), guestColor(g), 0.16f);
+            r.spr(tex, g.x, g.y, tint);
+        } else {
+            Color c = guestColor(g);
+            float bx = g.x + 4.f, by = g.y + 4.f;
+            r.rect(bx, by, 24.f, 24.f, c);
+            r.frame(bx, by, 24.f, 24.f, hexc(0x0e0819), 1.f);
+            r.rect(bx + 8.f, by + 8.f, 2.f, 2.f, hexc(0x0e0819));
+        }
     }
 
     // Player.

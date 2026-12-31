@@ -29,8 +29,9 @@ without re-discovering everything from scratch.
       ESC quits only from Title; M toggles music edge-triggered (holding M no
       longer spams toggles); F1 help overlay blocks gameplay input and closes
       on ESC / ENTER / KP_ENTER / SPACE; open modals freeze player movement.
-    * Player spawn: kSpawnX=400, kSpawnY=370 (open floor just below the table,
-      hitbox does not intersect table/walls). startNight() resets player,
+    * Player spawn: now derived from the Tiled map player object (303.667,132.667;
+      previously kSpawnX=400, kSpawnY=370), feet hitbox not intersecting
+      table/walls. startNight() resets player,
       modals, mini-game, payment, escape, and guest state.
     * Screen sync: App::screen and Sim::screen used to drift apart. Now
       App::syncScreenFromSim() copies Sim::screen -> App::screen after every
@@ -73,11 +74,37 @@ without re-discovering everything from scratch.
       (hidden GLFW window, fade zeroed) and exits: title, help, night, interact,
       mini, pay, escape, dayafter, dayafter_path.
 - Verification tools added:
-    * src/selftest.{h,cpp} — 89 headless checks driving App::update/draw
+    * src/selftest.{h,cpp} — headless checks driving App::update/draw
       through the real game flow (no teleports; walks to real doors).
     * tools/playthrough.py — real GLFW window driven by Python ctypes
       libX11/libXtst XTest key/mouse events, F12 captures at each stage,
       SHA-256 frame-change assertions. Target: make live.
+- Tiled map integration (2026-12-31):
+    * New minimal TMX/TSX parser src/tmx.h/.cpp loads
+      assets/map_betatest/mapa_beta_test.tmx at runtime (external TSX
+      tilesets, image-collection tiles, CSV tile layers, object groups,
+      tile objects with rotation).
+    * Map is 20x15 tiles = 640x480 world (was 26x18 = 832x576).
+      Floor layer, "meble" furniture layer (card table), 35 rotated/positioned
+      decals, 7 NPC objects, and player spawn are all parsed from Tiled.
+    * Card table rect {256,75,128,85} (large 128x85 tile in 32x32 grid cell
+      is bottom-left anchored by Tiled). No old interior walls/bar; player
+      collides only with map bounds and table.
+    * Player spawn comes from the Tiled "npcty" player object: top-left
+      {303.667,132.667} (bottom-left anchored tile object x,y=303.667,164.667).
+      Movement collision now uses a feet box (playerHitbox: px+6,py+28 20x4)
+      so the player can stand at the table edge without getting stuck.
+    * 7 Tiled NPCs become 7 guests using npc_1/npc_2/npc_3_base.png sprites;
+      all start seated at their Tiled positions and reset there each night.
+    * Exit doors relocated in-map to right wall {592,200,48,80}; walking
+      right then down still reaches them (selftest, shots, live all pass).
+    * Floor JPEGs converted to RGB PNGs (assets/map_betatest/floor_tile1-6.png)
+      and referenced by the .tsx files so the minimal PNG loader can read
+      them while keeping the Tiled project loadable.
+    * Renderer gained quadRot() for ±90-degree rotated decal sprites.
+    * Generated assets deleted by commit 719b08e were restored via
+      `make assets` (currently untracked files in assets/: font3/5, cards,
+      chips, dealer, icons, glow, lobby/table/title backgrounds & logo).
 
 --------------------------------------------------------------------------------
 2. HOW TO BUILD, RUN AND TEST
@@ -86,12 +113,15 @@ cd /path/to/casinoopengl
 make                 # builds build/app
 make run             # builds and runs the game
 ./build/app          # run directly
-make selftest        # = ./build/app --selftest      (89 checks, 0 failures)
+make selftest        # = ./build/app --selftest      (102 checks, 0 failures)
 make shots           # = ./build/app --shots screenshots --seed 1 (9 PNGs)
 make live            # = python3 tools/playthrough.py --binary build/app
                      #   --out build/live             (13 checks, 0 failures)
 make assets          # regenerate assets via python3 tools/gen_assets.py
 make clean           # rm -rf build (NOTE: build/ is tracked in git)
+NOTE: generated assets were regenerated after commit 719b08e deleted them;
+keep assets/{cards,chips,dealer,font3,font5,glow,icons,lobby_bg,table_bg,title_bg,title_logo}.png
+present for the game to run without missing-texture errors/warnings.
 
 CLI options for ./build/app:
   --selftest        headless self-tests (hidden GLFW window)
@@ -106,10 +136,10 @@ Requirements: glfw3, ALSA, OpenGL 3.3 core, C++17 compiler (g++), zlib, pthread.
 The live test additionally needs Python 3 (ctypes only), libX11.so.6,
 libXtst.so.6 and a reachable $DISPLAY (X11 or XWayland).
 
-LAST VERIFIED RESULTS (2026-12-30):
-  [selftest] 89 checks, 0 failures
+LAST VERIFIED RESULTS (2026-12-31):
+  [selftest] 102 checks, 0 failures
   [playthrough] 13 checks, 0 failures  (full loop + mouse start; no stderr)
-  make shots: 9 PNGs written to screenshots/
+  make shots: 9 PNGs written to screenshots/ (screenshots/night.png updated)
 
 --------------------------------------------------------------------------------
 3. ARCHITECTURE AND SOURCE FILES (CURRENT STATE)
@@ -128,12 +158,16 @@ src/core.h            Color, palette, Rng (xorshift64), Rect, clampf/lerpf/ease,
                       fmtMoney.
 src/render.h / .cpp   OpenGL 3.3 core renderer: 480x270 FBO, integer scaling,
                       GL_NEAREST atlases/text, text (font3 small, font5 big),
-                      primitives, saveFbo. Unsupported glyphs map to '?'.
+                      primitives, saveFbo, quadRot() for 90-degree rotated
+                      texture regions. Unsupported glyphs map to '?'.
+src/tmx.h / .cpp      Minimal Tiled .tmx/.tsx XML parser/loader: external
+                      tilesets, image collections, CSV tile layers, object
+                      groups/tile objects with rotation. No external XML lib.
 src/audio.h / .cpp    Procedural ALSA audio: SFX + music loop, no external
                       files; setMuted/startMuted, musicWanted/setMusicWanted.
 src/png.h / .cpp      Minimal PNG loader/writer (RGB/RGBA, non-interlaced only).
 src/gl.h              OpenGL + GLFW includes (no external loader).
-src/selftest.{h,cpp}  89 headless checks (hidden GLFW window).
+src/selftest.{h,cpp}  102 headless checks (hidden GLFW window).
 src/gen/font_data.h   Generated font data (tools/gen_assets.py).
 tools/gen_assets.py, pixelfont.py, pixcanvas.py, art_*.py — asset generators.
 tools/playthrough.py  Live XTest playthrough test (make live).
@@ -158,16 +192,20 @@ explicit per-screen calls. Keep syncScreenFromSim() in the loop.
   minutes per real second. At 04:00 forced evacuation begins; if still inside
   at 05:00, the police catch the player: night fails, cash halved.
 - Player moves with WASD / arrow keys at pSpeed=96 px/s (slowed by bagWeight).
-  32x32 sprite with 4-frame walk animation; camera follows on the 26x18 tile
-  map (832x576 px world, 32 px tiles).
-- Map: salon (center, card table at 360,230 128x85), kitchen (top-left, bar at
-  96,104 64x24), hallway/bathroom (top-right), balcony (bottom-left), entry
-  corridor + main exit doors (bottom-right, doors at 784,440 40x96). Interior
-  walls, table, and pillars have collision; doors are reachable during escape.
-- Guests: 10 guests with attributes 0-100 (Resist, Intox, Ego, Trust, Cash,
-  BankLimit). They wander, sit at table seats (kSeats[10]), drink at the bar,
-  and flee during alarms. Intoxication decays over time with fractional
-  accumulator soberAcc. Guests are respawned with fresh stats each night.
+  32x32 sprite with 4-frame walk animation; camera follows on the 20x15 tile
+  map from Tiled (640x480 px world, 32 px tiles). Collision uses a feet hitbox
+  playerHitbox(px,py) = {px+6, py+28, 20, 4}.
+- Map: loaded at runtime from assets/map_betatest/mapa_beta_test.tmx.
+  Floor tile layer draws 300 map tiles; furniture layer "meble" draws the
+  card table at {256,75,128,85} (solid); decal object layer draws 35 sprites
+  (including ±90 rotated bottles) over furniture; no old walls/bar/rooms.
+  Exit doors are on the right wall at {592,200,48,80} (inside 640x480 bounds).
+- Guests: 7 guests spawned from the Tiled "npcty" NPC tile objects (gid 9/10/11
+  -> npc_3/npc_2/npc_1 sprites), attributes 0-100 (Resist, Intox, Ego, Trust,
+  Cash, BankLimit). All start seated at their Tiled positions around the
+  table; they wander, sit at those map seat anchors, drink, and flee during
+  alarms. Intoxication decays with fractional accumulator soberAcc. Guests
+  are respawned with fresh stats each night.
 - Interaction (E) near a guest opens the CONTACT menu (movement frozen):
     1. NAPOJ (drink) — costs the house $5; raises guest intox, lowers resist,
        raises trust. Fails with a toast if cash < 5; menu stays open.
@@ -241,8 +279,16 @@ Step 6 — DONE (partial): Day-After screen, Underground/Prestige paths, inciden
 --------------------------------------------------------------------------------
 assets/player_walk/player_base.png                       — idle 32x32 RGBA
 assets/player_walk/walking_animation/player_base1-4.png  — 4 walk frames
-assets/map_building_elements/card_table.png              — table 128x85 RGBA
-assets/map_building_elements/floor_tile1-6.png           — floor 32x32 PNGs
+assets/map_building_elements/card_table.png              — old table (kept)
+assets/map_building_elements/floor_tile1-6.png           — old floor (kept)
+assets/map_betatest/mapa_beta_test.tmx                   — ACTIVE map (20x15)
+assets/map_betatest/*.tsx                                — tilesets (external)
+assets/map_betatest/floor_tile1-6.png                    — RGB PNGs converted
+                                                           from map JPEGs and
+                                                           referenced by .tsx
+assets/map_betatest/card_table.png, npc_1/2/3_base.png,  — map sprites
+assets/map_betatest/*decal pngs (bottles/cards/dice/tokens/phone)
+assets/map_betatest/player_base2.png                     — map player tile
 assets/title_logo.png                                    — logo (make assets)
 assets/cards.png, chips.png, dealer.png, icons.png, glow.png,
 assets/font3.png, font5.png, lobby_bg.png, table_bg.png, title_bg.png,
@@ -264,8 +310,15 @@ are English; if renaming to GDD, update paths in Sim::loadTextures().
   (loot/credit — bag weight during escape, pawnshop) mechanics beyond names.
 - Two career paths should have distinct mechanics (Underground: drug modifiers,
   brawl; Prestige: style bar, police). Currently mostly cosmetic/name only.
-- More guests / crowd (~30 in GDD; currently 10).
+- More guests / crowd (~30 in GDD; currently 7 Tiled NPCs).
 - Path choice does not yet change gameplay modifiers.
+- STORY IS NOT IMPLEMENTED YET. The user will supply a story .txt in
+  Prompts/ later; do not invent/implement story content before it arrives.
+  Codebase is ready for it: Tiled map/objects are loaded and named layers
+  (floor, meble, npcty, decale) / tilesets are available for NPCs/props;
+  spawn/table/doors/guest anchors are derived from the map. When the story
+  file arrives, read it, map scenes/NPC roles to guest/map data, and add
+  narrative hooks via Sim/App without breaking the map loader or tests.
 
 --------------------------------------------------------------------------------
 8. NOTES / GOTCHAS FOR THE NEXT AI
@@ -291,11 +344,23 @@ are English; if renaming to GDD, update paths in Sim::loadTextures().
   shell); use `kill <pid>` or `pgrep -x app`.
 - The live test uses hardcoded timings that assume default game speed; if you
   change timeScale, pSpeed, or map distances, re-check tools/playthrough.py.
+  Current doors on the right wall are reached by the existing d 4.6s / s 1.0s
+  sequence without changing timings.
 - `make assets` rewrites tracked .pyc files under tools/__pycache__; restore
   them if you want a clean git diff.
+- Tiled gotchas:
+    * Tile objects use a bottom-left anchor at (x,y): top-left = (x, y-height).
+      Rotation is clockwise around that pivot; use buildObjectSprite formula.
+    * Tile layers anchor a tile image's bottom-left to the cell's bottom-left
+      (x=col*tilewidth, y=(row+1)*tileheight - imageHeight); this puts the
+      128x85 card table tile at y=75, not y=128.
+    * Floor tiles are PNG now; the minimal loader only accepts RGB/RGBA PNG
+      (non-interlaced). Keep JPEG originals alongside PNGs for reference.
+    * Decal rendering uses Renderer::quadRot() with destination bounds swapped
+      for 90/270 turns; don't replace with plain quad().
 - Full verification before finishing any change:
     make
-    ./build/app --selftest            # expect 89 checks, 0 failures
+    ./build/app --selftest            # expect 102 checks, 0 failures
     make shots                        # 9 deterministic screenshots (seed 1)
     DISPLAY=:0 make live              # expect 13 checks, 0 failures
   then update this briefing.

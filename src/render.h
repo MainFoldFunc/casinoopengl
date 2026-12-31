@@ -38,6 +38,10 @@ public:
 
     // --- textures ---
     void quad(const Texture& t, float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c);
+    // Draws a texture region rotated clockwise by quarterTurns * 90 degrees.
+    // x/y/w/h is the destination axis-aligned bounding box (w/h swapped for odd turns).
+    void quadRot(const Texture& t, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
+                 int quarterTurns, Color c = Color());
     void spr(const Texture& t, float x, float y, Color c = Color());
     void sprScaled(const Texture& t, float x, float y, float w, float h, Color c = Color());
     void region(const Texture& t, float sx, float sy, float sw, float sh, float dx, float dy, Color c = Color());

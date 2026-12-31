@@ -14,8 +14,8 @@ class Audio;  // forward declared (reference member), full def in sim.cpp
 struct Input; // defined in app.h
 
 static constexpr float kTile = 32.0f;
-static constexpr int kMapW = 26;   // tiles
-static constexpr int kMapH = 18;   // tiles
+static constexpr int kMapW = 20;   // tiles (matches assets/map_betatest/mapa_beta_test.tmx)
+static constexpr int kMapH = 15;   // tiles
 static constexpr float kWorldW = kMapW * kTile;
 static constexpr float kWorldH = kMapH * kTile;
 
@@ -24,9 +24,11 @@ static constexpr float kNightStartMin = 20.f * 60.f;
 static constexpr float kNightEndMin = kNightStartMin + 480.f;
 static constexpr float kMidnightMin = 24.f * 60.f;
 
-// Safe player spawn: open floor in the salon, just below the card table.
-static constexpr float kSpawnX = 400.f;
-static constexpr float kSpawnY = 370.f;
+// Fallback spawn (the real spawn is read from the Tiled "npcty" player object).
+// The player's feet hitbox is a small box at the bottom of the 32x32 sprite so
+// the character can stand right at the bottom edge of the card table.
+static constexpr float kSpawnX = 303.667f;
+static constexpr float kSpawnY = 132.667f;
 
 struct Rectf {
     float x = 0, y = 0, w = 0, h = 0;
@@ -37,6 +39,11 @@ struct Rectf {
         return x < o.x + o.w && x + w > o.x && y < o.y + o.h && y + h > o.y;
     }
 };
+
+inline Rectf playerHitbox(float px, float py) {
+    // Sprite is 32x32; the walkable feet box sits at the bottom edge.
+    return Rectf{px + 6.f, py + 28.f, 20.f, 4.f};
+}
 
 enum class GuestState { Wander, Seat, Drink, Flee };
 
@@ -56,8 +63,9 @@ struct Guest {
     float vx = 0, vy = 0;
     GuestState state = GuestState::Wander;
     float stateT = 0;
-    float homeX = 0, homeY = 0;   // wander anchor
-    int seatX = 0, seatY = 0;     // table seat tile
+    float homeX = 0, homeY = 0;   // wander anchor (sprite center)
+    float seatX = 0, seatY = 0;   // table seat anchor (sprite center, from Tiled NPC object)
+    int sprite = 0;               // 0..2 -> npc_1/npc_2/npc_3_base.png from Tiled tileset
     // attributes (0-100)
     int resist = 50;
     int intox = 0;
@@ -74,6 +82,23 @@ struct Guest {
     float frame = 0;
     bool fleeing = false;
     float soberAcc = 0;   // fractional intoxication decay accumulator
+};
+
+// A sprite placed from the Tiled map (tile layer cell or tile object).
+struct MapSprite {
+    std::string source;
+    int srcX = 0, srcY = 0, srcW = 0, srcH = 0;  // region inside the source texture
+    float x = 0, y = 0, w = 0, h = 0;            // destination rect (post-rotation bounds)
+    float rotation = 0.f;                        // degrees clockwise around Tiled bottom-left pivot
+    Texture tex;
+};
+
+// Initial guest position taken from a Tiled NPC tile object.
+struct NpcSpawn {
+    float cx = 0, cy = 0;  // sprite center
+    float topX = 0, topY = 0;
+    int variant = 0;       // 0..2 -> npc_1/npc_2/npc_3
+    std::string source;
 };
 
 class Sim {
@@ -93,8 +118,7 @@ public:
     // --- shared textures (loaded once) ---
     Texture texPlayerIdle;
     Texture texPlayerWalk[4];
-    Texture texFloor[6];
-    Texture texTable;
+    Texture texNpc[3];
 
     // --- night state ---
     float gameMin = kNightStartMin;  // game minutes past 20:00
@@ -152,7 +176,7 @@ public:
     bool hasBouncer = false;        // crew: bouncer
     bool hasDriver = false;         // crew: doorman / driver
 
-    // world
+    // world (geometry parsed from assets/map_betatest/mapa_beta_test.tmx)
     std::vector<Guest> guests;
     std::vector<Rectf> walls;
     Rectf table{};
@@ -160,6 +184,12 @@ public:
     Rectf bar{};
     Rectf fuseBox{};
     Rectf balconyExit{};
+    float spawnX = kSpawnX;
+    float spawnY = kSpawnY;
+    std::vector<MapSprite> floorSprites;
+    std::vector<MapSprite> furnitureSprites;
+    std::vector<MapSprite> decalSprites;
+    std::vector<NpcSpawn> npcSpawns;
 
     // power cut / blackout
     float blackoutT = 0.f;

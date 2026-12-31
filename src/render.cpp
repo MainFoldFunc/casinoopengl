@@ -319,6 +319,36 @@ void Renderer::quad(const Texture& t, float x, float y, float w, float h, float 
     pushQuad(t, x, y, w, h, u0, v0, u1, v1, c);
 }
 
+void Renderer::quadRot(const Texture& t, float x, float y, float w, float h, float u0, float v0, float u1, float v1,
+                       int quarterTurns, Color c) {
+    quarterTurns = ((quarterTurns % 4) + 4) % 4;
+    if (quarterTurns == 0) {
+        pushQuad(t, x, y, w, h, u0, v0, u1, v1, c);
+        return;
+    }
+    bindTex(t);
+    if ((int)verts_.size() + 6 > kMaxVerts) flush();
+    float fx = std::floor(x + 0.5f + camX_), fy = std::floor(y + 0.5f + camY_);
+    float fw = std::floor(w + 0.5f), fh = std::floor(h + 0.5f);
+    if (fw <= 0 || fh <= 0) return;
+    // Source UV corners in clockwise order: TL, TR, BR, BL.
+    const float us[4] = {u0, u1, u1, u0};
+    const float vs[4] = {v0, v0, v1, v1};
+    const float xs[4] = {fx, fx + fw, fx + fw, fx};
+    const float ys[4] = {fy, fy, fy + fh, fy + fh};
+    Vtx p[4];
+    for (int i = 0; i < 4; ++i) {
+        int si = (i - quarterTurns + 4) % 4;
+        p[i] = {xs[i], ys[i], us[si], vs[si], c.r, c.g, c.b, c.a};
+    }
+    verts_.push_back(p[0]);
+    verts_.push_back(p[1]);
+    verts_.push_back(p[2]);
+    verts_.push_back(p[0]);
+    verts_.push_back(p[2]);
+    verts_.push_back(p[3]);
+}
+
 void Renderer::spr(const Texture& t, float x, float y, Color c) { pushQuad(t, x, y, (float)t.w, (float)t.h, 0, 0, 1, 1, c); }
 
 void Renderer::sprScaled(const Texture& t, float x, float y, float w, float h, Color c) {

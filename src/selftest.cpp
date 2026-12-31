@@ -91,11 +91,45 @@ int runSelfTest(uint32_t seed) {
     ck(app.screen == AppScreen::Title, "boots on title screen");
     ck(app.sim.screen == Sim::Screen::Title, "Sim screen mirrors title");
     ck(app.audio.muted(), "startMuted (--mute) is applied");
-    ck(!app.sim.playerCollides(kSpawnX + 4.f, kSpawnY + 4.f, 24.f, 24.f),
-       "default player spawn is not stuck in table/walls");
+    ck(kMapW == 20 && kMapH == 15 && kWorldW == 640.f && kWorldH == 480.f,
+       "world dimensions match the 20x15 Tiled map (640x480)");
+    ck(std::fabs(app.sim.table.x - 256.f) < 0.01f && std::fabs(app.sim.table.y - 75.f) < 0.01f &&
+           std::fabs(app.sim.table.w - 128.f) < 0.01f && std::fabs(app.sim.table.h - 85.f) < 0.01f,
+       "card table rect comes from the Tiled furniture layer (256,75 128x85)");
+    ck(app.sim.floorSprites.size() == (size_t)kMapW * (size_t)kMapH,
+       "Tiled floor tile layer loaded (300 floor tiles)");
+    ck(!app.sim.furnitureSprites.empty(), "Tiled furniture layer loaded");
+    ck(app.sim.decalSprites.size() == 35, "all 35 Tiled decal objects loaded");
     {
-        Rectf hit{app.sim.px + 4.f, app.sim.py + 4.f, 24.f, 24.f};
+        bool rotated = false;
+        bool decalTextures = true;
+        for (const auto& d : app.sim.decalSprites) {
+            if (std::fabs(d.rotation) > 0.1f) rotated = true;
+            if (d.tex.id == 0) decalTextures = false;
+        }
+        ck(rotated, "rotated Tiled decal objects preserved");
+        ck(decalTextures, "decal textures loaded from Tiled tileset");
+    }
+    ck(app.sim.npcSpawns.size() == 7 && app.sim.guests.size() == 7,
+       "7 Tiled NPC objects spawned as guests");
+    ck(app.sim.texNpc[0].w == 32 && app.sim.texNpc[1].w == 32 && app.sim.texNpc[2].w == 32,
+       "NPC tileset textures loaded for guests");
+    ck(app.sim.floorSprites[0].tex.id != 0 && app.sim.furnitureSprites[0].tex.id != 0,
+       "map layer textures loaded");
+    ck(std::fabs(app.sim.spawnX - 303.667f) < 0.05f && std::fabs(app.sim.spawnY - 132.667f) < 0.05f,
+       "player spawn read from Tiled npcty player object");
+    ck(app.sim.px == app.sim.spawnX && app.sim.py == app.sim.spawnY,
+       "player starts at map-derived spawn");
+    {
+        Rectf hit = playerHitbox(app.sim.px, app.sim.py);
+        ck(!app.sim.playerCollides(hit.x, hit.y, hit.w, hit.h),
+           "default player spawn is not stuck in table/walls");
         ck(!hit.intersects(app.sim.table), "default spawn hitbox does not intersect table");
+    }
+    {
+        const Rectf& d = app.sim.doors;
+        ck(d.x >= 0 && d.y >= 0 && d.x + d.w <= kWorldW && d.y + d.h <= kWorldH && d.w > 0 && d.h > 0,
+           "exit doors relocated inside the Tiled map bounds");
     }
     drawFrame();
 
@@ -158,8 +192,8 @@ int runSelfTest(uint32_t seed) {
         ck(app.sim.px > xb, "RIGHT arrow moves player right");
 
         // Normalize back to the spawn point for the interaction test.
-        app.sim.px = kSpawnX;
-        app.sim.py = kSpawnY;
+        app.sim.px = app.sim.spawnX;
+        app.sim.py = app.sim.spawnY;
     }
 
     // -----------------------------------------------------------------
@@ -236,10 +270,10 @@ int runSelfTest(uint32_t seed) {
     ck(app.sim.payOpen, "finishing mini-game opens payment panel");
     ck(app.sim.payAmount > 0, "payment offer has positive amount");
 
-    // Payment collection works at spawn, far from the table, with C.
+    // Payment collection works at spawn (no table proximity required) with C.
     {
-        Rectf hit{app.sim.px + 4.f, app.sim.py + 4.f, 24.f, 24.f};
-        ck(!hit.intersects(app.sim.table), "player is not touching the table during collection");
+        Rectf hit = playerHitbox(app.sim.px, app.sim.py);
+        ck(!hit.intersects(app.sim.table), "player feet are not on the table during collection");
         int cashBefore = app.sim.cash;
         int offer = app.sim.payAmount;
         tap(GLFW_KEY_C);
@@ -292,8 +326,8 @@ int runSelfTest(uint32_t seed) {
     // -----------------------------------------------------------------
     // Drink works once the player has cash
     // -----------------------------------------------------------------
-    app.sim.px = kSpawnX;
-    app.sim.py = kSpawnY;
+    app.sim.px = app.sim.spawnX;
+    app.sim.py = app.sim.spawnY;
     tap(GLFW_KEY_E);
     ck(app.sim.interactOpen, "menu opens near guest after payment");
     gIdx = app.sim.interactIdx;
@@ -323,7 +357,7 @@ int runSelfTest(uint32_t seed) {
         app.in.down[GLFW_KEY_D] = true;
         for (int i = 0; i < 400 && app.screen == AppScreen::Night; ++i) step();
         app.in.down[GLFW_KEY_D] = false;
-        ck(app.sim.px > 750.f, "player can walk right across the map while escaping");
+        ck(app.sim.px >= kWorldW - 34.f, "player can walk right across the map while escaping");
         ck(app.screen == AppScreen::Night, "not at exit yet after moving right");
 
         app.in.down[GLFW_KEY_S] = true;
@@ -375,7 +409,8 @@ int runSelfTest(uint32_t seed) {
        "ENTER transitions DayAfter -> next Night (App sync)");
     ck(!app.sim.nightEnded && !app.sim.escapeTriggered && app.sim.gameMin == kNightStartMin,
        "next night resets night state");
-    ck(app.sim.px == kSpawnX && app.sim.py == kSpawnY, "next night respawns player at safe spawn");
+    ck(app.sim.px == app.sim.spawnX && app.sim.py == app.sim.spawnY,
+       "next night respawns player at safe map spawn");
     ck(app.sim.cash == 100 && app.sim.hasBackpack && app.sim.rakeMagnet && app.sim.jammer,
        "cash/upgrades/path carry over to next night");
     {
@@ -385,7 +420,8 @@ int runSelfTest(uint32_t seed) {
             if (g.seatX <= 0 || g.seatY <= 0) seatsOk = false;
             if (g.cash < 0) guestCashOk = false;
         }
-        ck(app.sim.guests.size() == 10, "10 guests spawned for next night");
+        ck(app.sim.guests.size() == app.sim.npcSpawns.size() && app.sim.guests.size() == 7,
+           "7 guests spawned from Tiled NPC objects for next night");
         ck(seatsOk, "all guests have valid seat targets");
         ck(guestCashOk, "no guest has negative cash");
         ck(app.sim.guests[0].intox == 0 && app.sim.guests[0].cash == 20,
