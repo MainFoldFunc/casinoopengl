@@ -72,11 +72,13 @@ void App::syncScreenFromSim() {
     AppScreen prev = screen;
     switch (sim.screen) {
         case Sim::Screen::Title: screen = AppScreen::Title; break;
+        case Sim::Screen::Story: screen = AppScreen::Story; break;
         case Sim::Screen::Night: screen = AppScreen::Night; break;
         case Sim::Screen::DayAfter: screen = AppScreen::DayAfter; break;
     }
-    // Stale toasts (e.g. "SCIEZKA: ...") should not bleed into a new night.
-    if (screen == AppScreen::Night && prev != AppScreen::Night) {
+    // Stale night toasts should not bleed into a new night or the day-after
+    // screen (which may open with the phone-call/SMS story modal).
+    if ((screen == AppScreen::Night || screen == AppScreen::DayAfter) && prev != screen) {
         toasts.clear();
     }
 }
@@ -117,6 +119,7 @@ void App::update(float dt) {
 
     switch (screen) {
         case AppScreen::Title: updateTitle(dt); break;
+        case AppScreen::Story: updateStory(dt); break;
         case AppScreen::Night: sim.updateNight(dt); break;
         case AppScreen::DayAfter: sim.updateDayAfter(dt); break;
     }
@@ -127,11 +130,18 @@ void App::update(float dt) {
 void App::draw() {
     switch (screen) {
         case AppScreen::Title: drawTitle(); break;
+        case AppScreen::Story: drawStory(); break;
         case AppScreen::Night: sim.drawNight(); break;
         case AppScreen::DayAfter: sim.drawDayAfter(); break;
     }
-    drawFx();
-    drawToasts();
+    bool narrative = (screen == AppScreen::Story) ||
+                     (screen == AppScreen::DayAfter && sim.dayStoryActive);
+    if (!narrative) {
+        drawFx();
+        // The poker panel shows its own result/fine feedback; toasts would
+        // overlap its heading at the top-right.
+        if (!(screen == AppScreen::Night && sim.miniActive)) drawToasts();
+    }
     drawFade();
     if (showHelp) drawHelp();
 }
@@ -142,8 +152,8 @@ void App::draw() {
 void App::updateTitle(float dt) {
     titleT += dt;
     auto begin = [&]() {
-        sim.startNight();
-        screen = AppScreen::Night;
+        sim.beginOpeningStory();
+        screen = AppScreen::Story;
         fade = 0.0f;
         fadeDir = 0;
         audio.play(Sfx::Whoosh, 0.5f);
@@ -161,8 +171,17 @@ void App::drawTitle() {
 }
 
 // ===========================================================================
-// Night / DayAfter (delegated to Sim)
+// Story / Night / DayAfter (delegated to Sim)
 // ===========================================================================
+void App::updateStory(float dt) {
+    sim.updateStory(dt);
+    if (in.key(GLFW_KEY_ENTER) || in.key(GLFW_KEY_KP_ENTER) || in.key(GLFW_KEY_SPACE) || in.mpressed) {
+        sim.advanceStory();
+    } else if (in.key(GLFW_KEY_ESCAPE)) {
+        sim.skipStory();
+    }
+}
+void App::drawStory() { sim.drawStory(); }
 void App::updateNight(float dt) { (void)dt; }
 void App::drawNight() {}
 void App::updateDayAfter(float dt) { (void)dt; }
@@ -304,12 +323,13 @@ void App::drawHelp() {
     r.hline(px + 16, px + pw - 17, py + 29, Color(0, 0, 0, 80));
 
     const char* lines[] = {
-        "WASD / STRZALKI  -  RUCH GRACZA",
-        "E  -  KONTAKT Z GOSCIEM (NAPOJ / GRA / ODEJDZ)",
-        "C  -  ODBIERZ PROWIZJE (GDY DOSTEPNA)",
-        "X  -  ZWIJAMY SIE (EWAKUACJA DO DRZWI)",
+        "WASD / STRZAŁKI  -  RUCH GRACZA",
+        "E  -  KONTAKT Z GOŚCIEM (NAPOJ / GRA / ODEJDŹ)",
+        "POKER: 1 GOŚĆ  2 DOM  B SPAL  3 STÓŁ  (BŁĄD = KARA)",
+        "X  -  ZWIJAMY SIĘ (EWAKUACJA DO DRZWI)",
+        "ENTER / SPACJA / KLIK  -  DALEJ W HISTORII",
         "M  -  MUZYKA ON / OFF   F12  -  SCREENSHOT",
-        "F1  -  POMOC   ESC  -  TYLKO TYTUL: WYJSCIE",
+        "F1  -  POMOC   ESC  -  POMIŃ HISTORIĘ / WYJŚCIE Z TYTUŁU",
     };
     int yy = py + 42;
     for (const char* s : lines) {

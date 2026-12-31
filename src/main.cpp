@@ -209,8 +209,23 @@ int runShots(const std::string& dir, uint32_t seed) {
     capture("help.png");
     tap(GLFW_KEY_ESCAPE);
 
-    // Night.
+    // Opening story: Karta 2 prologue, then Karta 1 house-party intro.
     tap(GLFW_KEY_ENTER);
+    app.fade = 0.0f;
+    app.fadeDir = 0;
+    step();
+    capture("story_prologue.png");
+    for (int i = 0; i < 64 && app.screen == AppScreen::Story; ++i) {
+        if (!app.sim.storyPages.empty() && app.sim.storyPage >= 0 &&
+            app.sim.storyPage < (int)app.sim.storyPages.size() &&
+            app.sim.storyPages[app.sim.storyPage].chapter.find("DOMÓWKA") != std::string::npos)
+            break;
+        tap(GLFW_KEY_ENTER);
+    }
+    capture("story_house.png");
+
+    // Finish the opening story -> night.
+    for (int i = 0; i < 64 && app.screen == AppScreen::Story; ++i) tap(GLFW_KEY_ENTER);
     app.fade = 0.0f;
     app.fadeDir = 0;
     step();
@@ -220,17 +235,28 @@ int runShots(const std::string& dir, uint32_t seed) {
     tap(GLFW_KEY_E);
     capture("interact.png");
 
-    // Mini-game: start with key 2, advance to the reveal, capture.
+    // Poker (house-dealer): start with key 2, deal hole cards and the flop,
+    // then capture the mid-hand dealing prompt.
     tap(GLFW_KEY_2);
-    advance(70, 1.0f / 60.0f);
+    tap(GLFW_KEY_1);  // guest
+    tap(GLFW_KEY_2);  // house
+    tap(GLFW_KEY_1);  // guest
+    tap(GLFW_KEY_2);  // house
+    tap(GLFW_KEY_B);  // burn
+    tap(GLFW_KEY_3);  // flop (3 cards)
+    advance(2);
     capture("mini.png");
 
-    // Finish the mini-game -> payment offer.
-    tap(GLFW_KEY_ENTER);
-    capture("pay.png");
+    // Burn/turn, burn/river, then capture the settled result.
+    tap(GLFW_KEY_B);
+    tap(GLFW_KEY_3);
+    tap(GLFW_KEY_B);
+    tap(GLFW_KEY_3);
+    advance(2);
+    capture("poker_result.png");
 
-    // Collect the payment, then trigger the escape.
-    tap(GLFW_KEY_C);
+    // Close the result and trigger the escape.
+    tap(GLFW_KEY_ENTER);
     tap(GLFW_KEY_X);
     capture("escape.png");
 
@@ -243,6 +269,10 @@ int runShots(const std::string& dir, uint32_t seed) {
     for (int i = 0; i < 140 && app.screen == AppScreen::Night; ++i) step();
     app.in.down[GLFW_KEY_S] = false;
     advance(2);
+    capture("dayafter_call.png");
+
+    // Advance the invitation phone-call pages, then show the path choice.
+    for (int i = 0; i < 64 && app.sim.dayStoryActive; ++i) tap(GLFW_KEY_ENTER);
     capture("dayafter.png");
 
     // Path chosen + upgrades visible with some cash to buy.
@@ -250,6 +280,17 @@ int runShots(const std::string& dir, uint32_t seed) {
     app.sim.cash = 900;
     advance(2);
     capture("dayafter_path.png");
+
+    // Underground path intro story and venue night.
+    tap(GLFW_KEY_ENTER);
+    app.fade = 0.0f;
+    app.fadeDir = 0;
+    capture("story_underground.png");
+    for (int i = 0; i < 64 && app.screen == AppScreen::Story; ++i) tap(GLFW_KEY_ENTER);
+    step();
+    capture("night_underground.png");
+    tap(GLFW_KEY_E);
+    capture("interact_underground.png");
 
     app.audio.shutdown();
     app.r.shutdown();

@@ -370,11 +370,53 @@ void Renderer::glow(float cx, float cy, float radius, Color c) {
     pushQuad(glowTex, cx - radius, cy - radius, radius * 2, radius * 2, 0, 0, 1, 1, c);
 }
 
-void Renderer::glyph(FontId f, char ch, float x, float y, Color c, float scale) {
-    unsigned char uc = (unsigned char)ch;
-    if (uc >= 'a' && uc <= 'z') uc = (unsigned char)(uc - 'a' + 'A');
-    if (uc < 32 || uc > 126) uc = '?';
-    int idx = uc - 32;
+namespace {
+
+// Decodes one UTF-8 code point from s starting at i (advances i).
+uint32_t nextUtf8(const std::string& s, size_t& i) {
+    unsigned char c = (unsigned char)s[i++];
+    if (c < 0x80) return c;
+    int extra = 0;
+    uint32_t cp = 0;
+    if ((c & 0xE0) == 0xC0) { extra = 1; cp = c & 0x1F; }
+    else if ((c & 0xF0) == 0xE0) { extra = 2; cp = c & 0x0F; }
+    else if ((c & 0xF8) == 0xF0) { extra = 3; cp = c & 0x07; }
+    else return '?';
+    for (int k = 0; k < extra; ++k) {
+        if (i >= s.size()) return '?';
+        unsigned char cc = (unsigned char)s[i++];
+        if ((cc & 0xC0) != 0x80) return '?';
+        cp = (cp << 6) | (cc & 0x3F);
+    }
+    return cp;
+}
+
+// Maps a Unicode code point to the font atlas slot. The atlas has 95 ASCII
+// slots (32..126) followed by 9 uppercase Polish letters and an ellipsis.
+int fontSlot(uint32_t cp) {
+    if (cp >= 'a' && cp <= 'z') cp -= 32;
+    switch (cp) {  // lowercase Polish -> uppercase slot
+        case 0x105: cp = 0x104; break;
+        case 0x107: cp = 0x106; break;
+        case 0x119: cp = 0x118; break;
+        case 0x142: cp = 0x141; break;
+        case 0x144: cp = 0x143; break;
+        case 0xF3:  cp = 0xD3;  break;
+        case 0x15B: cp = 0x15A; break;
+        case 0x17A: cp = 0x179; break;
+        case 0x17C: cp = 0x17B; break;
+    }
+    if (cp >= 32 && cp <= 126) return (int)cp - 32;
+    static const uint32_t extra[10] = {0x104, 0x106, 0x118, 0x141, 0x143, 0xD3, 0x15A, 0x179, 0x17B, 0x2026};
+    for (int k = 0; k < 10; ++k)
+        if (cp == extra[k]) return 95 + k;
+    return '?' - 32;
+}
+
+}  // namespace
+
+void Renderer::glyph(FontId f, uint32_t cp, float x, float y, Color c, float scale) {
+    int idx = fontSlot(cp);
     const int cols = 16;
     int cellW, cellH;
     Texture* tex;
@@ -384,24 +426,25 @@ void Renderer::glyph(FontId f, char ch, float x, float y, Color c, float scale) 
         tex = &font5Tex;
     } else {
         cellW = 4;
-        cellH = 6;
+        cellH = 8;  // rows 0..1 reserved for accents above the 5px body
         tex = &font3Tex;
     }
     int gx = (idx % cols) * cellW, gy = (idx / cols) * cellH;
     float iw = 1.0f / tex->w, ih = 1.0f / tex->h;
-    pushQuad(*tex, x, y, cellW * scale, cellH * scale, gx * iw, gy * ih, (gx + cellW) * iw, (gy + cellH) * ih, c);
+    // Small-font glyphs have two leading rows (accent + blank); draw the
+    // cell two pixels higher so the body stays on the caller's baseline.
+    float dy = (f == FontId::Small) ? y - 2.0f * scale : y;
+    pushQuad(*tex, x, dy, cellW * scale, cellH * scale, gx * iw, gy * ih, (gx + cellW) * iw, (gy + cellH) * ih, c);
 }
 
 float Renderer::textW(FontId f, const std::string& s, float scale) const {
     if (s.empty()) return 0;
     float w = 0;
-    for (unsigned char uc : s) {
-        int idx = (int)uc - 32;
-        if (idx < 0 || idx > 94) idx = '?' - 32;
+    size_t i = 0;
+    while (i < s.size()) {
+        uint32_t cp = nextUtf8(s, i);
+        int idx = fontSlot(cp);
         if (f == FontId::Big) {
-            int c = (int)uc;
-            if (c >= 'a' && c <= 'z') c -= 32;
-            idx = (c < 32 || c > 126) ? ('?' - 32) : (c - 32);
             w += kFont5Adv[idx];
         } else {
             w += 4;
@@ -416,13 +459,12 @@ void Renderer::text(FontId f, const std::string& s, float x, float y, Color c, f
     float cx = x;
     if (a == Align::Center) cx -= std::floor(w * 0.5f);
     else if (a == Align::Right) cx -= w;
-    for (unsigned char uc : s) {
-        char ch = (char)uc;
-        glyph(f, ch, cx, y, c, scale);
-        unsigned char u2 = uc;
-        if (u2 >= 'a' && u2 <= 'z') u2 = (unsigned char)(u2 - 'a' + 'A');
-        if (u2 < 32 || u2 > 126) u2 = '?';
-        int adv = (f == FontId::Big) ? kFont5Adv[u2 - 32] : 4;
+    size_t i = 0;
+    while (i < s.size()) {
+        uint32_t cp = nextUtf8(s, i);
+        glyph(f, cp, cx, y, c, scale);
+        int idx = fontSlot(cp);
+        int adv = (f == FontId::Big) ? kFont5Adv[idx] : 4;
         cx += adv * scale;
     }
 }

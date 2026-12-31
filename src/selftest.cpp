@@ -148,13 +148,56 @@ int runSelfTest(uint32_t seed) {
     ck(app.screen == AppScreen::Title, "still on title after closing help");
 
     // -----------------------------------------------------------------
-    // Title -> night via Enter
+    // Title -> opening story (Karta 2 prologue + Karta 1 house party) -> night
     // -----------------------------------------------------------------
     tap(GLFW_KEY_ENTER);
+    ck(app.screen == AppScreen::Story && app.sim.screen == Sim::Screen::Story,
+       "Enter transitions title -> opening story on App and Sim");
+    ck(!app.sim.storyPages.empty() && app.sim.storyNext == Sim::StoryNext::FirstNight,
+       "opening story pages built for the first night");
+    {
+        bool prologueChapter = false, prologueMiriam = false, houseParty = false;
+        bool jonasDesc = false, dmitrijDesc = false;
+        for (const auto& p : app.sim.storyPages) {
+            if (p.chapter.find("KARTA 2 - PROLOG") != std::string::npos) prologueChapter = true;
+            if (p.chapter.find("DOMÓWKA U ZIOMKA") != std::string::npos) houseParty = true;
+            for (const auto& l : p.lines) {
+                if (l.text.find("M…Miriam…") != std::string::npos) prologueMiriam = true;
+                if (l.text.find("JONAS") != std::string::npos && l.text.find("inwestor") != std::string::npos)
+                    jonasDesc = true;
+                if (l.text.find("DMITRIJ") != std::string::npos && l.text.find("dres") != std::string::npos)
+                    dmitrijDesc = true;
+            }
+        }
+        ck(prologueChapter && prologueMiriam,
+           "opening story includes Karta 2 prologue (exact Miriam line, ellipsis)");
+        ck(houseParty && jonasDesc && dmitrijDesc,
+           "opening story includes house-party intro and both characters");
+    }
+    {
+        int before = app.sim.storyPage;
+        int pages = (int)app.sim.storyPages.size();
+        tap(GLFW_KEY_ENTER);
+        if (pages > 1) ck(app.sim.storyPage == before + 1, "ENTER advances to the next story page");
+        for (int i = 0; i < 64 && app.screen == AppScreen::Story; ++i) tap(GLFW_KEY_ENTER);
+    }
     ck(app.screen == AppScreen::Night && app.sim.screen == Sim::Screen::Night,
-       "Enter transitions title -> night on App and Sim");
+       "advancing opening story transitions to night on App and Sim");
+    ck(app.sim.storyPages.empty() && app.sim.storyNext == Sim::StoryNext::None,
+       "finishing story clears story pages/next target");
     ck(app.sim.gameMin == kNightStartMin, "night starts at 20:00");
     ck(!app.sim.nightEnded && !app.sim.escapeTriggered, "fresh night state resets");
+    ck(app.sim.cash == kStartBudget && kStartBudget == 100, "house starts with a $100 table budget");
+    ck(app.sim.nightVenue == 0 && app.sim.guests.size() == 7, "house-party venue assigned");
+    {
+        bool foundJonas = false, foundDmitrij = false;
+        for (const auto& g : app.sim.guests) {
+            if (g.storyRole == StoryRole::Jonas && g.storyName == "JONAS") foundJonas = true;
+            if (g.storyRole == StoryRole::Dmitrij && g.storyName == "DMITRIJ") foundDmitrij = true;
+        }
+        ck(foundJonas && foundDmitrij, "house-party story roles (Jonas/Dmitrij) assigned to Tiled guests");
+        ck(!app.sim.tableDialogues.empty(), "house-party table dialogue lines prepared");
+    }
 
     // -----------------------------------------------------------------
     // Movement from the real default spawn (no teleporting)
@@ -219,108 +262,345 @@ int runSelfTest(uint32_t seed) {
     app.shotRequested = false;
 
     // -----------------------------------------------------------------
-    // Interaction menu / drink failure with $0 / close
+    // Interaction menu / drink failure with no budget / close
     // -----------------------------------------------------------------
     tap(GLFW_KEY_E);
     ck(app.sim.interactOpen, "E opens contact menu near guest at spawn");
     int gIdx = app.sim.interactIdx;
     ck(gIdx >= 0 && gIdx < (int)app.sim.guests.size(), "contact menu targets valid guest");
+    ck(gIdx >= 0 && app.sim.guests[gIdx].storyRole == StoryRole::Jonas &&
+           app.sim.guestStoryName(app.sim.guests[gIdx]) == "JONAS",
+       "contact menu near spawn shows story character Jonas");
     tap(GLFW_KEY_ESCAPE);
     ck(!app.sim.interactOpen, "ESC closes contact menu");
 
-    // With $0 the drink option must fail cleanly and not change cash.
-    tap(GLFW_KEY_E);
-    ck(app.sim.interactOpen, "contact menu reopens");
-    int cash0 = app.sim.cash;
-    int intox0 = app.sim.guests[gIdx].intox;
-    tap(GLFW_KEY_1);
-    ck(app.sim.cash == cash0, "drink with no cash does not change cash");
-    ck(app.sim.guests[gIdx].intox == intox0, "drink with no cash does not intoxicate guest");
-    ck(app.sim.interactOpen, "menu stays open after failed drink");
-    tap(GLFW_KEY_ESCAPE);
-
-    // -----------------------------------------------------------------
-    // Mini-game from menu -> reveal -> finish -> payment panel
-    // -----------------------------------------------------------------
-    tap(GLFW_KEY_E);
-    ck(app.sim.interactOpen, "menu opens for mini-game");
-    gIdx = app.sim.interactIdx;
-    int guestCashBefore = app.sim.guests[gIdx].cash;
-    tap(GLFW_KEY_2);
-    ck(app.sim.miniActive, "key 2 starts higher-card mini-game");
-    ck(!app.sim.interactOpen, "interaction menu closed when mini-game starts");
-    ck(app.sim.miniGuest == gIdx, "mini-game uses selected guest");
-    ck(app.sim.guests[gIdx].cash < guestCashBefore, "guest ante is deducted");
-
-    // The card is not revealed before 1 second.
-    advance(5);
-    ck(app.sim.miniActive && !app.sim.miniRevealed, "mini-game hides cards briefly");
-
-    // Advance 1.5s (dt 0.05 = max main-loop dt).
-    advance(30, 0.05f);
-    ck(app.sim.miniRevealed, "mini-game reveals cards after delay");
-    ck(app.sim.miniPlayerCard >= 2 && app.sim.miniPlayerCard <= 14,
-       "player card value is in 2..14");
-    ck(app.sim.miniGuestCard >= 2 && app.sim.miniGuestCard <= 14,
-       "guest card value is in 2..14");
-    ck(app.sim.miniResult >= -1 && app.sim.miniResult <= 1, "mini-game result is valid");
-
-    tap(GLFW_KEY_ENTER);
-    ck(!app.sim.miniActive, "ENTER finishes revealed mini-game");
-    ck(app.sim.payOpen, "finishing mini-game opens payment panel");
-    ck(app.sim.payAmount > 0, "payment offer has positive amount");
-
-    // Payment collection works at spawn (no table proximity required) with C.
+    // With no budget the drink option must fail cleanly and not change cash.
     {
-        Rectf hit = playerHitbox(app.sim.px, app.sim.py);
-        ck(!hit.intersects(app.sim.table), "player feet are not on the table during collection");
-        int cashBefore = app.sim.cash;
-        int offer = app.sim.payAmount;
-        tap(GLFW_KEY_C);
-        ck(!app.sim.payOpen, "C closes payment panel");
-        ck(app.sim.cash == cashBefore + offer, "C collects payment without table proximity");
+        int budgetRestore = app.sim.cash;
+        app.sim.cash = 0;
+        tap(GLFW_KEY_E);
+        ck(app.sim.interactOpen, "contact menu reopens");
+        int cash0 = app.sim.cash;
+        int intox0 = app.sim.guests[gIdx].intox;
+        tap(GLFW_KEY_1);
+        ck(app.sim.cash == cash0, "drink with no budget does not change cash");
+        ck(app.sim.guests[gIdx].intox == intox0, "drink with no budget does not intoxicate guest");
+        ck(app.sim.interactOpen, "menu stays open after failed drink");
+        tap(GLFW_KEY_ESCAPE);
+        app.sim.cash = budgetRestore;
     }
 
-    // Edge case: a broke guest cannot start a mini-game with negative cash.
+    // -----------------------------------------------------------------
+    // Main poker game: player is the house / dealer. Deal order, budget
+    // ante, rake always credited, loss deducts budget, mistakes punished.
+    // -----------------------------------------------------------------
+    auto cardOf = [](int rank, int suit) { return (rank << 2) | suit; };
     {
-        int savedCash = app.sim.guests[2].cash;
-        app.sim.guests[2].cash = 0;
-        app.sim.startMiniGame(2);
-        ck(!app.sim.miniActive, "broke guest does not start a mini-game");
-        ck(app.sim.guests[2].cash == 0, "broke guest cash never goes negative");
-        app.sim.payOpen = false;
-        app.sim.guests[2].cash = savedCash;
-    }
+        const int pokerKeys[10] = {
+            GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_1, GLFW_KEY_2, GLFW_KEY_B,
+            GLFW_KEY_3, GLFW_KEY_B, GLFW_KEY_3, GLFW_KEY_B, GLFW_KEY_3
+        };
+        Guest savedPokerGuest = app.sim.guests[gIdx];
 
-    // Card value range across many rounds (catches 2 + irange(2,14) bug).
-    {
-        int savedCash = app.sim.cash;
-        int savedRep = app.sim.rep;
-        Guest savedGuest = app.sim.guests[0];
-        bool cardsOk = true;
-        int rounds = 0;
-        for (int i = 0; i < 24; ++i) {
-            Guest& g = app.sim.guests[0];
+        tap(GLFW_KEY_E);
+        ck(app.sim.interactOpen, "menu opens for poker");
+        gIdx = app.sim.interactIdx;
+        int budgetBefore = app.sim.cash;
+        int guestCashBefore = app.sim.guests[gIdx].cash;
+        int guestTrustBefore = app.sim.guests[gIdx].trust;
+        tap(GLFW_KEY_2);
+        ck(app.sim.miniActive, "key 2 starts the main poker game");
+        ck(!app.sim.interactOpen, "interaction menu closed when poker starts");
+        ck(app.sim.miniGuest == gIdx, "poker uses selected guest");
+        ck(app.sim.pokerAnte == 10 && app.sim.miniPot == 20,
+           "both sides post a $10 ante ($20 pot)");
+        ck(app.sim.cash == budgetBefore - 10, "house ante is deducted from its budget");
+        ck(app.sim.guests[gIdx].cash == guestCashBefore - 10, "guest ante is deducted");
+        ck(app.sim.pokerDeckPos == 0 && app.sim.pokerBoardCount == 0 && app.sim.pokerDealStep == 0,
+           "fresh poker hand state initialized");
+        {
+            bool deckOk = true;
+            bool seen[60] = {};
+            for (int i = 0; i < 52; ++i) {
+                int c = app.sim.pokerDeck[i];
+                int rank = c >> 2;
+                int suit = c & 3;
+                if (rank < 2 || rank > 14 || suit < 0 || suit > 3 || seen[c]) deckOk = false;
+                seen[c] = true;
+            }
+            ck(deckOk, "poker deck is a shuffled 52-card deck with no duplicates");
+        }
+        ck(app.sim.pokerExpectedAction() == Sim::PokerAction::Guest,
+           "first card goes to guest on dealer's left");
+
+        // Wrong action while guest card is due: fine + trust loss, no card.
+        tap(GLFW_KEY_2);
+        ck(app.sim.pokerMistakes == 1, "wrong deal action counts as a mistake");
+        ck(app.sim.cash == budgetBefore - 10 - 5, "misdeal fines the house budget $5");
+        ck(app.sim.pokerDealStep == 0 && app.sim.pokerGuestCards[0] == 0,
+           "mistake does not consume or deal a card");
+        ck(app.sim.guests[gIdx].trust == guestTrustBefore - 10,
+           "misdeal lowers guest trust by 10");
+
+        // Correct deal order.
+        tap(GLFW_KEY_1);
+        ck(app.sim.pokerDealStep == 1 && app.sim.pokerGuestCards[0] != 0,
+           "key 1 deals first guest card");
+        tap(GLFW_KEY_2);
+        ck(app.sim.pokerDealStep == 2 && app.sim.pokerHouseCards[0] != 0,
+           "key 2 deals first house card");
+        tap(GLFW_KEY_1);
+        tap(GLFW_KEY_2);
+        ck(app.sim.pokerHouseCards[1] != 0 && app.sim.pokerGuestCards[1] != 0,
+           "second round completes both hole-card pairs");
+        tap(GLFW_KEY_B);
+        ck(app.sim.pokerBurnCount == 1 && app.sim.pokerBoardCount == 0,
+           "burn card precedes the flop");
+        tap(GLFW_KEY_3);
+        ck(app.sim.pokerBoardCount == 3 && app.sim.pokerDealStep == 6,
+           "flop deals three board cards");
+        tap(GLFW_KEY_B);
+        ck(app.sim.pokerBurnCount == 2, "burn card precedes the turn");
+        tap(GLFW_KEY_3);
+        ck(app.sim.pokerBoardCount == 4 && app.sim.pokerDealStep == 8,
+           "turn deals one board card");
+        tap(GLFW_KEY_B);
+        ck(app.sim.pokerBurnCount == 3, "burn card precedes the river");
+        int cashAfterMistake = app.sim.cash;
+        tap(GLFW_KEY_3);
+        ck(app.sim.miniRevealed && app.sim.miniActive, "river settles and reveals the hand");
+        ck(app.sim.pokerBoardCount == 5 && app.sim.pokerDealStep == Sim::kPokerDealSteps,
+           "hand completes full 5-card board after 10 deal steps");
+        ck(app.sim.pokerDeckPos == 12, "4 hole cards + 3 burns + 5 board = 12 cards consumed");
+        ck(app.sim.pokerHouseScore > 0 && app.sim.pokerGuestScore > 0,
+           "both Hold'em hands evaluated");
+        ck(app.sim.miniResult >= -1 && app.sim.miniResult <= 1,
+           "settled poker result is win/tie/loss");
+        ck(app.sim.pokerRake >= 1 && app.sim.lastRake == app.sim.pokerRake,
+           "prowizja computed and recorded");
+        {
+            int remaining = app.sim.miniPot - app.sim.pokerRake;
+            int expectedGain = app.sim.pokerRake;
+            if (app.sim.miniResult == 1) expectedGain += remaining;
+            else if (app.sim.miniResult == 0) expectedGain += remaining / 2;
+            ck(app.sim.cash == cashAfterMistake + expectedGain,
+               "payout matches result and rake is always credited");
+        }
+        tap(GLFW_KEY_ENTER);
+        ck(!app.sim.miniActive, "ENTER closes revealed poker hand");
+
+        // Controlled guest win: budget drops, prowizja is still credited.
+        {
+            Guest& g = app.sim.guests[gIdx];
             g.cash = 100;
             g.resist = 0;
-            app.sim.payOpen = false;
-            app.sim.miniActive = false;
-            app.sim.startMiniGame(0);
-            if (!app.sim.miniActive) { cardsOk = false; break; }
-            app.sim.updateMini(1.2f);
-            if (!app.sim.miniRevealed) cardsOk = false;
-            if (app.sim.miniPlayerCard < 2 || app.sim.miniPlayerCard > 14) cardsOk = false;
-            if (app.sim.miniGuestCard < 2 || app.sim.miniGuestCard > 14) cardsOk = false;
-            app.sim.finishMini();
-            app.sim.payOpen = false;
-            ++rounds;
+            g.intox = 30;
+            app.sim.cash = 100;
+            app.sim.startMiniGame(gIdx);
+            ck(app.sim.miniActive, "controlled poker hand starts");
+            const int guestWinDeck[12] = {
+                cardOf(14, 0), cardOf(2, 0), cardOf(14, 1), cardOf(7, 1),
+                cardOf(3, 3), cardOf(13, 0), cardOf(12, 0), cardOf(11, 0),
+                cardOf(3, 2), cardOf(9, 3), cardOf(4, 2), cardOf(5, 3)
+            };
+            for (int i = 0; i < 12; ++i) app.sim.pokerDeck[i] = guestWinDeck[i];
+            app.sim.pokerDeckPos = 0;
+            for (int k : pokerKeys) tap(k);
+            ck(app.sim.miniRevealed && app.sim.miniResult == -1,
+               "controlled hand: ace-pair guest beats house");
+            ck(app.sim.pokerRake == 4 && app.sim.lastRake == 4,
+               "prowizja is 20% of the $20 pot ($4)");
+            ck(app.sim.cash == 94,
+               "lost hand still credits $4 rake but budget drops $10 ante to $94");
+            ck(app.sim.pokerNet == -6 && app.sim.cash < 100,
+               "house loses money on a lost hand ($100 -> $94)");
+            ck(app.sim.guests[gIdx].cash == 106,
+               "winning guest receives pot minus rake ($100 -> $94 -> $106)");
+            tap(GLFW_KEY_ENTER);
+            ck(!app.sim.miniActive, "controlled lost hand closes with ENTER");
         }
-        ck(cardsOk && rounds == 24, "card values stay in 2..14 across 24 rounds");
-        app.sim.cash = savedCash;
-        app.sim.rep = savedRep;
-        app.sim.guests[0] = savedGuest;
-        app.sim.payOpen = false;
+
+        // Controlled house win: full pot minus rake, budget grows by ante.
+        {
+            Guest& g = app.sim.guests[gIdx];
+            g.cash = 100;
+            g.resist = 0;
+            g.intox = 30;
+            app.sim.cash = 100;
+            app.sim.startMiniGame(gIdx);
+            const int houseWinDeck[12] = {
+                cardOf(2, 0), cardOf(14, 0), cardOf(7, 1), cardOf(14, 1),
+                cardOf(3, 3), cardOf(13, 0), cardOf(12, 0), cardOf(11, 0),
+                cardOf(3, 2), cardOf(9, 3), cardOf(4, 2), cardOf(5, 3)
+            };
+            for (int i = 0; i < 12; ++i) app.sim.pokerDeck[i] = houseWinDeck[i];
+            app.sim.pokerDeckPos = 0;
+            for (int k : pokerKeys) tap(k);
+            ck(app.sim.miniRevealed && app.sim.miniResult == 1,
+               "controlled hand: house ace-pair wins");
+            ck(app.sim.cash == 110,
+               "won hand pays pot minus rake plus rake -> budget +$10");
+            ck(app.sim.pokerNet == 10, "winning hand net is +$10 (the guest ante)");
+            ck(app.sim.guests[gIdx].cash == 90, "losing guest forfeits ante");
+            tap(GLFW_KEY_ENTER);
+        }
+
+        // Three misdeals void the hand and penalize the house.
+        {
+            Guest& g = app.sim.guests[gIdx];
+            g.cash = 100;
+            g.resist = 0;
+            g.intox = 30;
+            app.sim.cash = 100;
+            app.sim.dealerManual = false;
+            app.sim.rakeMagnet = false;
+            app.sim.startMiniGame(gIdx);
+            int trust0 = g.trust;
+            tap(GLFW_KEY_2);
+            tap(GLFW_KEY_2);
+            tap(GLFW_KEY_2);
+            ck(app.sim.pokerMistakes == 3 && app.sim.miniRevealed,
+               "third mistake ends the hand as a misdeal");
+            ck(app.sim.miniResult == -2, "three mistakes void the hand");
+            ck(app.sim.pokerBoardCount == 0 && app.sim.pokerDealStep == 0,
+               "voided hand dealt no cards");
+            ck(app.sim.cash == 79,
+               "3x$5 fines + lost ante -$6 net +$4 rake leaves $79");
+            ck(app.sim.pokerNet == -21 && app.sim.pokerRake == 4,
+               "misdeal penalizes budget but still credits rake");
+            ck(g.trust == trust0 - 30, "three misdeals cost 30 guest trust");
+            ck(g.cash == 106, "voided hand returns pot minus rake to guest");
+            tap(GLFW_KEY_ENTER);
+            ck(!app.sim.miniActive, "misdeal result closes with ENTER");
+        }
+
+        // Dealer manual upgrade reduces the misdeal fine to $2.
+        {
+            Guest& g = app.sim.guests[gIdx];
+            g.cash = 100;
+            g.resist = 0;
+            g.intox = 30;
+            app.sim.cash = 100;
+            app.sim.dealerManual = true;
+            app.sim.startMiniGame(gIdx);
+            tap(GLFW_KEY_2);
+            ck(app.sim.pokerMistakes == 1 && app.sim.cash == 88,
+               "dealer manual reduces misdeal fine to $2 ($100 - $10 ante - $2)");
+            tap(GLFW_KEY_2);
+            tap(GLFW_KEY_2);
+            ck(app.sim.miniRevealed && app.sim.cash == 88,
+               "three $2 fines + lost ante -$6 + $4 rake leaves $88");
+            tap(GLFW_KEY_ENTER);
+            app.sim.dealerManual = false;
+            app.sim.rakeMagnet = false;
+        }
+
+        // Broke guest / insufficient budget edge cases.
+        {
+            int savedGuestCash = app.sim.guests[2].cash;
+            app.sim.guests[2].cash = 0;
+            app.sim.startMiniGame(2);
+            ck(!app.sim.miniActive, "broke guest does not start poker");
+            ck(app.sim.guests[2].cash == 0, "broke guest cash never goes negative");
+            app.sim.guests[2].cash = 1;
+            app.sim.startMiniGame(2);
+            ck(!app.sim.miniActive, "guest with less than $2 cannot post minimum ante");
+            app.sim.guests[2].cash = 100;
+            int savedBudget = app.sim.cash;
+            app.sim.cash = 0;
+            app.sim.startMiniGame(2);
+            ck(!app.sim.miniActive, "house with no budget cannot deal poker");
+            app.sim.cash = savedBudget;
+            app.sim.guests[2].cash = savedGuestCash;
+        }
+
+        // Card invariants across many rounds.
+        {
+            int savedCash = app.sim.cash;
+            int savedRep = app.sim.rep;
+            Guest savedGuest = app.sim.guests[0];
+            bool roundsOk = true;
+            for (int i = 0; i < 20 && roundsOk; ++i) {
+                Guest& g = app.sim.guests[0];
+                g.cash = 100;
+                g.resist = 0;
+                g.intox = 30;
+                app.sim.cash = 100;
+                app.sim.miniActive = false;
+                app.sim.startMiniGame(0);
+                if (!app.sim.miniActive) { roundsOk = false; break; }
+                bool seen[60] = {};
+                for (int j = 0; j < 12; ++j) {
+                    int c = app.sim.pokerDeck[j];
+                    int rank = c >> 2;
+                    int suit = c & 3;
+                    if (rank < 2 || rank > 14 || suit < 0 || suit > 3 || seen[c]) {
+                        roundsOk = false;
+                        break;
+                    }
+                    seen[c] = true;
+                }
+                if (!roundsOk) break;
+                while (app.sim.pokerDealStep < Sim::kPokerDealSteps) app.sim.pokerDealCard();
+                if (!app.sim.miniRevealed || app.sim.pokerBoardCount != 5 ||
+                    app.sim.pokerBurnCount != 3 || app.sim.pokerHouseScore <= 0 ||
+                    app.sim.pokerGuestScore <= 0 || app.sim.miniResult < -1 ||
+                    app.sim.miniResult > 1)
+                    roundsOk = false;
+                app.sim.finishMini();
+            }
+            ck(roundsOk, "20 poker rounds deal unique valid cards with 5-card board and 3 burns");
+            app.sim.cash = savedCash;
+            app.sim.rep = savedRep;
+            app.sim.guests[0] = savedGuest;
+            app.sim.miniActive = false;
+        }
+
+        // Hand evaluator coverage.
+        {
+            auto score5 = [&](int a, int b, int c, int d, int e) {
+                int arr[5] = {a, b, c, d, e};
+                return app.sim.evaluatePokerCards(arr, 5);
+            };
+            int sf = score5(cardOf(10, 0), cardOf(11, 0), cardOf(12, 0), cardOf(13, 0), cardOf(14, 0));
+            int quads = score5(cardOf(9, 0), cardOf(9, 1), cardOf(9, 2), cardOf(9, 3), cardOf(2, 0));
+            int full = score5(cardOf(13, 0), cardOf(13, 1), cardOf(13, 2), cardOf(2, 0), cardOf(2, 1));
+            int flush = score5(cardOf(14, 0), cardOf(13, 0), cardOf(12, 0), cardOf(11, 0), cardOf(9, 0));
+            int straight = score5(cardOf(6, 0), cardOf(5, 1), cardOf(4, 2), cardOf(3, 3), cardOf(2, 0));
+            int wheel = score5(cardOf(14, 0), cardOf(2, 1), cardOf(3, 2), cardOf(4, 3), cardOf(5, 0));
+            int trips = score5(cardOf(7, 0), cardOf(7, 1), cardOf(7, 2), cardOf(13, 0), cardOf(2, 3));
+            int twoPair = score5(cardOf(12, 0), cardOf(12, 1), cardOf(5, 2), cardOf(5, 3), cardOf(14, 0));
+            int pair = score5(cardOf(11, 0), cardOf(11, 1), cardOf(14, 0), cardOf(13, 1), cardOf(3, 2));
+            int high = score5(cardOf(14, 0), cardOf(13, 1), cardOf(12, 2), cardOf(11, 3), cardOf(9, 0));
+            ck(sf > quads && quads > full && full > flush && flush > straight &&
+                   straight > trips && trips > twoPair && twoPair > pair && pair > high,
+               "poker evaluator ranks all hand categories correctly");
+            ck(wheel < straight, "wheel A-2-3-4-5 counts as a five-high straight");
+            ck(app.sim.pokerHandName(sf) == "POKER" && app.sim.pokerHandName(quads) == "KARET" &&
+                   app.sim.pokerHandName(full) == "FULL HOUSE" &&
+                   app.sim.pokerHandName(flush) == "KOLOR" &&
+                   app.sim.pokerHandName(straight) == "STRIT" &&
+                   app.sim.pokerHandName(trips) == "TRÓJKA" &&
+                   app.sim.pokerHandName(twoPair) == "DWIE PARY" &&
+                   app.sim.pokerHandName(pair) == "PARA" &&
+                   app.sim.pokerHandName(high) == "WYSOKA KARTA",
+               "poker hand names cover all nine categories");
+            int seven[7] = {
+                cardOf(14, 0), cardOf(14, 1), cardOf(2, 0), cardOf(13, 0),
+                cardOf(12, 0), cardOf(11, 0), cardOf(9, 0)
+            };
+            ck(app.sim.evaluatePokerCards(seven, 7) == flush,
+               "7-card evaluator picks the best 5-card flush");
+        }
+
+        // Restore state for the rest of the flow.
+        app.sim.cash = budgetBefore;
+        app.sim.guests[gIdx] = savedPokerGuest;
+        app.sim.dealerManual = false;
+        app.sim.rakeMagnet = false;
         app.sim.miniActive = false;
+        app.sim.miniGuest = -1;
+        app.sim.miniPot = 0;
     }
 
     // -----------------------------------------------------------------
@@ -372,9 +652,57 @@ int runSelfTest(uint32_t seed) {
     drawFrame();
 
     // -----------------------------------------------------------------
-    // Day-after: path choice, upgrades, next night
+    // Day-after: phone call story, path choice, upgrades, next night
     // -----------------------------------------------------------------
     ck(app.sim.path == Sim::Path::None, "day-after starts with no career path");
+    ck(app.sim.dayStoryActive && app.sim.houseCallShown,
+       "phone-call story opens after house night");
+    ck(!app.sim.dayStoryPages.empty(), "phone-call story pages built");
+    {
+        bool phoneOk = false;
+        for (const auto& p : app.sim.dayStoryPages)
+            if (p.chapter.find("TELEFON") != std::string::npos) phoneOk = true;
+        ck(phoneOk &&
+               (app.sim.lastCallerRole == (int)StoryRole::Jonas ||
+                app.sim.lastCallerRole == (int)StoryRole::Dmitrij),
+           "phone call is from Jonas or Dmitrij based on house-night result");
+        std::vector<StoryPage> jp, dp;
+        Color ac;
+        app.sim.buildPhoneCallPages((int)StoryRole::Jonas, jp, ac);
+        app.sim.buildPhoneCallPages((int)StoryRole::Dmitrij, dp, ac);
+        bool jOk = false, dOk = false;
+        for (const auto& pg : jp)
+            for (const auto& l : pg.lines)
+                if (l.text.find("SALONY") != std::string::npos) jOk = true;
+        for (const auto& pg : dp)
+            for (const auto& l : pg.lines)
+                if (l.text.find("UNDERGROUND") != std::string::npos) dOk = true;
+        ck(!jp.empty() && !dp.empty() && jOk && dOk,
+           "Jonas invites to Salony and Dmitrij invites to Underground");
+        int sJF = app.sim.jonasFavor, sDF = app.sim.dmitrijFavor;
+        int sJW = app.sim.jonasWon, sDW = app.sim.dmitrijWon;
+        app.sim.jonasFavor = app.sim.dmitrijFavor = 0;
+        app.sim.jonasWon = app.sim.dmitrijWon = 0;
+        bool tieJonas = app.sim.chooseCaller() == (int)StoryRole::Jonas;
+        app.sim.dmitrijWon = 80;
+        bool dmitrijWonMore = app.sim.chooseCaller() == (int)StoryRole::Dmitrij;
+        app.sim.dmitrijWon = 0;
+        app.sim.jonasFavor = 3;
+        bool jonasPleasedMore = app.sim.chooseCaller() == (int)StoryRole::Jonas;
+        app.sim.jonasFavor = sJF; app.sim.dmitrijFavor = sDF;
+        app.sim.jonasWon = sJW; app.sim.dmitrijWon = sDW;
+        ck(tieJonas && dmitrijWonMore && jonasPleasedMore,
+           "caller choice depends on winnings and favor with Matthias");
+    }
+    {
+        int beforePage = app.sim.dayStoryPage;
+        int callPages = (int)app.sim.dayStoryPages.size();
+        tap(GLFW_KEY_ENTER);
+        if (callPages > 1) ck(app.sim.dayStoryPage == beforePage + 1,
+                              "ENTER advances phone-call story page");
+        for (int i = 0; i < 64 && app.sim.dayStoryActive; ++i) tap(GLFW_KEY_ENTER);
+        ck(!app.sim.dayStoryActive, "advancing phone-call pages closes the story modal");
+    }
     tap(GLFW_KEY_ENTER);
     ck(app.screen == AppScreen::DayAfter, "ENTER before choosing path does not start night");
     tap(GLFW_KEY_1);
@@ -392,7 +720,7 @@ int runSelfTest(uint32_t seed) {
     tap(GLFW_KEY_1);
     ck(app.sim.hasBackpack && app.sim.cash == 700, "key 1 buys bigger backpack for $300");
     tap(GLFW_KEY_3);
-    ck(app.sim.jammer && app.sim.cash == 0, "key 3 buys jammer for $700");
+    ck(app.sim.dealerManual && app.sim.cash == 0, "key 3 buys dealer manual for $700");
     tap(GLFW_KEY_2);
     ck(!app.sim.rakeMagnet && app.sim.cash == 0, "key 2 cannot buy unaffordable magnet");
     tap(GLFW_KEY_K);
@@ -403,16 +731,41 @@ int runSelfTest(uint32_t seed) {
     tap(GLFW_KEY_K);
     ck(app.sim.cash == 100, "K does nothing when everything is owned");
 
-    // Enter starts the next night, resetting night state but keeping meta.
+    // Enter starts the path intro story, then the next night.
     tap(GLFW_KEY_ENTER);
+    ck(app.screen == AppScreen::Story && app.sim.screen == Sim::Screen::Story,
+       "ENTER with Underground path opens path intro story");
+    {
+        bool undergroundStory = false;
+        for (const auto& p : app.sim.storyPages)
+            if (p.chapter.find("UNDERGROUND") != std::string::npos) undergroundStory = true;
+        ck(undergroundStory && !app.sim.storyPages.empty(),
+           "Underground intro tells garage/Peter/Christopher story");
+    }
+    tap(GLFW_KEY_ESCAPE);
+    ck(app.sim.pathIntroShown, "ESC skips path intro and marks it shown");
     ck(app.screen == AppScreen::Night && app.sim.screen == Sim::Screen::Night,
-       "ENTER transitions DayAfter -> next Night (App sync)");
+       "path intro transitions DayAfter -> Night (App sync)");
     ck(!app.sim.nightEnded && !app.sim.escapeTriggered && app.sim.gameMin == kNightStartMin,
        "next night resets night state");
     ck(app.sim.px == app.sim.spawnX && app.sim.py == app.sim.spawnY,
        "next night respawns player at safe map spawn");
-    ck(app.sim.cash == 100 && app.sim.hasBackpack && app.sim.rakeMagnet && app.sim.jammer,
-       "cash/upgrades/path carry over to next night");
+    ck(app.sim.cash == 100 && app.sim.hasBackpack && app.sim.rakeMagnet && app.sim.dealerManual,
+       "budget/upgrades/path carry over to next night");
+    {
+        bool foundD = false, foundP = false, foundC = false;
+        bool wrongVenue = false;
+        for (const auto& g : app.sim.guests) {
+            if (g.storyRole == StoryRole::Dmitrij && g.storyName == "DMITRIJ") foundD = true;
+            if (g.storyRole == StoryRole::Peter && g.storyName == "PETER") foundP = true;
+            if (g.storyRole == StoryRole::Christopher && g.storyName == "CHRISTOPHER") foundC = true;
+            if (g.storyRole == StoryRole::Jonas || g.storyRole == StoryRole::Ken ||
+                g.storyRole == StoryRole::Margaret) wrongVenue = true;
+        }
+        ck(foundD && foundP && foundC && !wrongVenue && app.sim.nightVenue == 1,
+           "Underground venue assigns Dmitrij/Peter/Christopher roles");
+        ck(!app.sim.tableDialogues.empty(), "Underground table dialogues prepared");
+    }
     {
         bool seatsOk = true;
         bool guestCashOk = true;
@@ -457,18 +810,78 @@ int runSelfTest(uint32_t seed) {
         ck(app.sim.path == Sim::Path::Prestige, "key 2 selects Prestige path");
     }
 
+    // Prestige (Salony) path intro, roles, and the post-night anonymous SMS.
+    {
+        app.sim.pathIntroShown = false;
+        tap(GLFW_KEY_ENTER);
+        ck(app.screen == AppScreen::Story && app.sim.screen == Sim::Screen::Story,
+           "ENTER with Salony path opens path intro story");
+        bool salonyStory = false;
+        for (const auto& p : app.sim.storyPages)
+            if (p.chapter.find("SALONY") != std::string::npos) salonyStory = true;
+        ck(salonyStory, "Salony intro tells charity gala/Ken/Margaret story");
+        tap(GLFW_KEY_ESCAPE);
+        ck(app.screen == AppScreen::Night && app.sim.nightVenue == 2,
+           "Salony path intro starts gala night");
+        bool wrongVenue = false, foundJonas = false, foundKen = false, foundMargaret = false;
+        for (const auto& g : app.sim.guests) {
+            if (g.storyRole == StoryRole::Jonas) foundJonas = true;
+            else if (g.storyRole == StoryRole::Ken) foundKen = true;
+            else if (g.storyRole == StoryRole::Margaret) foundMargaret = true;
+            else if (g.storyRole == StoryRole::Dmitrij || g.storyRole == StoryRole::Peter ||
+                     g.storyRole == StoryRole::Christopher) wrongVenue = true;
+        }
+        ck(!wrongVenue && foundJonas && foundKen && foundMargaret,
+           "Salony venue assigns Jonas/Ken/Margaret roles");
+    }
+    {
+        app.sim.endNight(true);
+        step();
+        ck(app.screen == AppScreen::DayAfter && app.sim.dayStoryActive,
+           "successful path night opens anonymous SMS story");
+        ck(app.sim.smsShown && !app.sim.dayStoryPages.empty(),
+           "anonymous SMS pages built after venue night");
+        bool smsOk = false;
+        for (const auto& p : app.sim.dayStoryPages)
+            if (p.chapter.find("SMS") != std::string::npos) smsOk = true;
+        ck(smsOk, "SMS story chapter present");
+        tap(GLFW_KEY_ESCAPE);
+        ck(!app.sim.dayStoryActive, "ESC dismisses SMS story");
+    }
 
     // -----------------------------------------------------------------
-    // Title mouse click starts the night; ESC on title quits
+    // PSY alarm removed: an idle night never makes guests flee on its own.
+    // -----------------------------------------------------------------
+    {
+        app.sim.startNight();
+        app.screen = AppScreen::Night;
+        app.sim.cash = kStartBudget;
+        bool anyFled = false;
+        for (int i = 0; i < 800 && app.screen == AppScreen::Night; ++i) {
+            step(0.05f);
+            for (const auto& g : app.sim.guests)
+                if (g.fleeing) anyFled = true;
+        }
+        ck(!anyFled, "idle night has no random PSY alert / guest flee");
+        ck(!app.sim.escapeTriggered && app.sim.gameMin < kNightEndMin &&
+               app.screen == AppScreen::Night,
+           "idle night stays calm before 04:00 forced evacuation");
+    }
+
+    // -----------------------------------------------------------------
+    // Title mouse click starts the opening story; ESC on title quits
     // -----------------------------------------------------------------
     app.screen = AppScreen::Title;
     app.sim.screen = Sim::Screen::Title;
     clearAll(app.in);
     app.in.mpressed = true;
     step();
+    ck(app.screen == AppScreen::Story && app.sim.screen == Sim::Screen::Story,
+       "mouse click transitions title -> opening story");
+    tap(GLFW_KEY_ESCAPE);
     ck(app.screen == AppScreen::Night && app.sim.screen == Sim::Screen::Night,
-       "mouse click transitions title -> night");
-    ck(app.sim.gameMin == kNightStartMin, "mouse-start fresh night at 20:00");
+       "ESC skips opening story into a fresh night");
+    ck(app.sim.gameMin == kNightStartMin, "mouse-start night at 20:00");
 
     app.screen = AppScreen::Title;
     app.sim.screen = Sim::Screen::Title;

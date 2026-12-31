@@ -29,7 +29,7 @@ struct Input {
     void clearEdges();
 };
 
-enum class AppScreen { Title, Night, DayAfter };
+enum class AppScreen { Title, Story, Night, DayAfter };
 
 // --- juice / FX ---
 struct Particle {
@@ -102,6 +102,8 @@ public:
     // ---------- update / draw dispatch ----------
     void updateTitle(float dt);
     void drawTitle();
+    void updateStory(float dt);
+    void drawStory();
     void updateNight(float dt);
     void drawNight();
     void updateDayAfter(float dt);

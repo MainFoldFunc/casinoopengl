@@ -3,7 +3,7 @@ BRIEFING FOR THE NEXT AI — "HOUSE EDGE" PROJECT
 ================================================================================
 Directory: /home/lockin/Dev/casinoopengl
 Created:   2026-12-30
-Author:    previous AI sessions (Nemotron + fix pass)
+Author:    previous AI sessions (Nemotron + fix pass + Tiled/story pass + budget/poker pass)
 
 This document is a quick-start briefing so the next AI can continue the work
 without re-discovering everything from scratch.
@@ -31,34 +31,27 @@ without re-discovering everything from scratch.
       on ESC / ENTER / KP_ENTER / SPACE; open modals freeze player movement.
     * Player spawn: now derived from the Tiled map player object (303.667,132.667;
       previously kSpawnX=400, kSpawnY=370), feet hitbox not intersecting
-      table/walls. startNight() resets player,
-      modals, mini-game, payment, escape, and guest state.
+      table/walls. startNight() resets player, modals, poker hand, escape, and
+      guest state.
     * Screen sync: App::screen and Sim::screen used to drift apart. Now
       App::syncScreenFromSim() copies Sim::screen -> App::screen after every
       update; Title -> Night -> DayAfter -> Night works end-to-end; entering
       a new Night clears stale toasts.
     * Contact menu (E): movement frozen while open; keys 1/2/3 pick options
       directly; ESC closes; drink costs the house $5 and fails safely with no
-      cash (menu stays open); broke guests cannot start a mini-game (no
-      negative cash); player loss capped to available cash.
-    * Higher-card mini-game: cards are 2..14 (removed an erroneous "2 +"
-      offset), suit color parity fixed (H/D red, S/C ink), layout fits between
-      HUD and bottom strip, cards stay face-down briefly before reveal,
-      ENTER/SPACE/ESC closes the revealed result.
-    * Payment (C): works anywhere while the payment panel is open (no table
-      proximity required), closes the panel and removes cash on collect; panel
-      respects modal movement freeze.
+      budget (menu stays open); broke guests cannot start poker (no negative
+      cash); ante is capped by both bankrolls and requires >= $2.
     * Escape (X): closes open modals and sets fleeing; banner is centered with
       a dark backing box; fleeing guests are not reset mid-escape; reaching
       the exit doors with real movement ends the night successfully; staying
       inside past 05:00 after the 04:00 forced evacuation fails the night
       (police catch, cash halved). Bag weight slows movement.
-    * Day-After screen: all strings ASCII-only (small font lacks `[` `]` etc.);
-      path selection 1/2 (Underground / Prestige); upgrades via 1/2/3 or K
-      (cash checked, K skips unaffordable/owned and toasts when everything is
-      bought); ENTER validates that a path is selected before starting the
-      next night; toasts moved to top-right so they no longer cover the
-      heading/phase bar.
+    * Day-After screen: path selection 1/2 (Underground / Salony); upgrades via
+      1/2/3 or K (cash checked, K skips unaffordable/owned and toasts when
+      everything is bought); ENTER validates that a path is selected before
+      starting the next night; toasts moved to top-right so they no longer
+      cover the heading/phase bar. UI/story strings use proper Polish
+      diacritics via the extended font atlas (see story pass below).
     * Guests: consistent center-based home/seat targets (all 10 have valid
       seats; first 6 seated including bottom seats near spawn), wall/table
       avoidance, fractional intoxication decay (soberAcc), fresh guest stats
@@ -70,9 +63,48 @@ without re-discovering everything from scratch.
     * CLI: --mute, --seed N, --shotdir DIR, --shots DIR, --seconds N,
       --nosave, --fresh; --seed seeds both RNGs.
     * Screenshots: F12 requests Renderer::saveFbo -> shot_%04d.png in
-      --shotdir (default screenshots/). --shots DIR renders 9 states headless
+      --shotdir (default screenshots/). --shots DIR renders 15 states headless
       (hidden GLFW window, fade zeroed) and exits: title, help, night, interact,
-      mini, pay, escape, dayafter, dayafter_path.
+      mini (poker mid-hand), poker_result, escape, dayafter, dayafter_path,
+      story_prologue, story_house, dayafter_call, story_underground,
+      night_underground, interact_underground.
+- Budget / prowizja / main poker pass (2026-12-31):
+    * PSY! random alert removed completely. No random police alarm or guest
+      flee occurs during a night; only the 04:00 forced evacuation makes guests
+      flee. Incident enum/fields remain dormant placeholders for future work.
+    * The player now has a table budget: kStartBudget = 100, stored in `cash`
+      (HUD/Day-After/title say BUDŻET). It carries across nights and is spent
+      on drinks, antes, misdeal fines and upgrades.
+    * Main poker game (house-dealer heads-up Hold'em) replaced the old
+      higher-card mini-game and the old post-game payment panel (no C/collect,
+      no offerPayment/payOpen/payAmount). Both guest and house post
+      ante = min(10, guest.cash, cash) (minimum $2) into pot = 2*ante.
+    * Player deals manually in 10 steps: Guest(1), House(2), Guest(1),
+      House(2), Burn(B), Flop(3 cards), Burn(B), Turn(1), Burn(B), River(1).
+      The panel always shows the expected action prompt. Wrong key = misdeal:
+      fine $5 (or $2 with dealerManual), guest trust -10, no card consumed;
+      three mistakes void the hand (miniResult -2). ENTER/SPACE/ESC closes the
+      settled hand.
+    * 7-card Hold'em evaluator picks the best 5 of 7 and ranks all nine
+      categories (high card, pair, two pair, trips, straight incl. A-2-3-4-5
+      wheel, flush, full house, quads, straight flush) with Polish hand names.
+    * Rake always credited from the pot: rake = max(1, pot/5), x1.5 with
+      rakeMagnet, capped at pot. House win: remaining pot to house (net
+      +ante); tie: remaining split; loss/void: remaining pot to guest, so the
+      house still gains rake but loses net (ante - rake) (e.g. $10 ante, $20
+      pot -> $4 rake, lost hand net -$6, budget drops but rake is credited).
+    * Upgrades: jammer replaced by PORADNIK DEALERA $700 (misdeal fines $5 ->
+      $2); MAGNES DO STOŁU $500 now boosts prowizja by 50%.
+    * Poker UI fits 9 cards between HUD and bottom strip: 2 guest hole cards
+      (face down until reveal), 5 board cards, 2 house cards, plus pot, rake,
+      mistakes, fine, burns, expected-action prompt, result/net/rake text.
+      Toasts are suppressed while the poker panel is active so they do not
+      overlap the heading.
+    * Tests updated: selftest now 177 checks covering budget, poker deal order,
+      controlled win/loss/misdeal rake math, penalties, dealerManual, deck
+      invariants, hand evaluator, and no-PSY idle night; playthrough still 16
+      checks but drives poker keys; screenshots still 15 PNGs with
+      poker_result.png replacing pay.png (pay.png deleted).
 - Verification tools added:
     * src/selftest.{h,cpp} — headless checks driving App::update/draw
       through the real game flow (no teleports; walks to real doors).
@@ -106,6 +138,48 @@ without re-discovering everything from scratch.
       `make assets` (currently untracked files in assets/: font3/5, cards,
       chips, dealer, icons, glow, lobby/table/title backgrounds & logo).
 
+- Story + Polish localization pass (2026-12-31):
+    * Authoritative story source is Prompts/Story.txt (capital S). Implemented
+      the full flow in Polish: Title -> opening Story (exact Karta 2 prologue
+      paragraphs byte-for-byte from Story.txt lines 68-90, plus Karta 1
+      house-party intro) -> house Night -> Day-After phone-call Story from
+      Jonas or Dmitrij -> path choice -> path intro Story (Underground or
+      Salony) -> venue Night -> post-success anonymous SMS Story on Day-After.
+    * Added AppScreen::Story / Screen::Story and a story modal infrastructure
+      (StoryPage/StoryLine/StoryDialogue). ENTER/SPACE/click advances pages;
+      ESC skips/dismisses. Story modal blocks gameplay and Day-After input.
+      During Night the table dialogue boxes cycle story-revealing lines.
+    * Story roles: house npc[4]=Jonas, npc[1]=Dmitrij. Underground npc[4]=
+      Dmitrij, npc[0]=Peter, npc[2]=Christopher. Salony npc[4]=Jonas,
+      npc[1]=Ken, npc[2]=Margaret; remaining Tiled NPCs are generic extras.
+    * Phone-call caller uses chooseCaller(): score = guest winnings +
+      favor * 15 (favor/wins tracked from poker hand results and free drinks/
+      losses); tie goes to Jonas. Jonas invites to Salony, Dmitrij to
+      Underground. House-night Jonas/Dmitrij stats are preserved across path
+      nights and shown on Day-After (reset at start of a new campaign night).
+    * Venue-specific labels/tints ("GARAZ POD BLOKAMI" vs salon), path intros,
+      character descriptions, SMS story and interaction-menu guest story
+      name/description added, along with Polish diacritics throughout title,
+      HUD, phase/risk/upgrade/dialogue/Day-After UI and help overlay.
+    * Font/UTF-8 support: tools/pixelfont.py extended to 105 glyph slots (95
+      ASCII + 9 uppercase Polish letters ĄĆĘŁŃÓŚŹŻ with diacritics + "..."
+      ellipsis U+2026); lowercase Polish maps to uppercase slots. font5 is
+      128x56 (8px cells, 8 rows); font3 is 64x56 (4x8 cells = 16 cols x 7
+      rows, 2 leading accent rows, body drawn 2px higher to keep baseline).
+      Renderer decodes UTF-8 via nextUtf8() and maps fontSlot(); unsupported
+      glyphs still fall back to '?'.
+    * Selftest grew to 177 checks including exact prologue match, story flow,
+      role mapping, dialogue cycling, phone-call builders/caller scoring, path
+      intros, Salony path, SMS, plus budget/poker/rake/misdeal coverage.
+      --shots has 15 captures (poker mini + poker_result replace old
+      mini/pay); screenshots regenerated. tools/playthrough.py drives the full
+      flow end-to-end (Title -> Story -> Night -> poker deal -> result ->
+      escape -> phone call -> Day-After -> path -> path story -> venue Night),
+      16 checks.
+    * UI cleanup: story gameplay toasts suppressed on narrative screens;
+      phase pill thickness adjusted; interaction menu options shifted right to
+      clear the selection marker.
+
 --------------------------------------------------------------------------------
 2. HOW TO BUILD, RUN AND TEST
 --------------------------------------------------------------------------------
@@ -113,10 +187,10 @@ cd /path/to/casinoopengl
 make                 # builds build/app
 make run             # builds and runs the game
 ./build/app          # run directly
-make selftest        # = ./build/app --selftest      (102 checks, 0 failures)
-make shots           # = ./build/app --shots screenshots --seed 1 (9 PNGs)
+make selftest        # = ./build/app --selftest      (177 checks, 0 failures)
+make shots           # = ./build/app --shots screenshots --seed 1 (15 PNGs)
 make live            # = python3 tools/playthrough.py --binary build/app
-                     #   --out build/live             (13 checks, 0 failures)
+                     #   --out build/live             (16 checks, 0 failures)
 make assets          # regenerate assets via python3 tools/gen_assets.py
 make clean           # rm -rf build (NOTE: build/ is tracked in git)
 NOTE: generated assets were regenerated after commit 719b08e deleted them;
@@ -125,7 +199,7 @@ present for the game to run without missing-texture errors/warnings.
 
 CLI options for ./build/app:
   --selftest        headless self-tests (hidden GLFW window)
-  --shots DIR       render 9 state screenshots to DIR and exit
+  --shots DIR       render 15 state screenshots to DIR and exit
   --shotdir DIR     directory for F12 screenshots (default: screenshots)
   --mute            start with music disabled
   --seed N          deterministic RNG seed
@@ -137,27 +211,34 @@ The live test additionally needs Python 3 (ctypes only), libX11.so.6,
 libXtst.so.6 and a reachable $DISPLAY (X11 or XWayland).
 
 LAST VERIFIED RESULTS (2026-12-31):
-  [selftest] 102 checks, 0 failures
-  [playthrough] 13 checks, 0 failures  (full loop + mouse start; no stderr)
-  make shots: 9 PNGs written to screenshots/ (screenshots/night.png updated)
+  [selftest] 177 checks, 0 failures
+  [playthrough] 16 checks, 0 failures  (full story/poker loop + mouse start; no stderr)
+  make shots: 15 PNGs written to screenshots/ (includes poker_result, story/underground)
 
 --------------------------------------------------------------------------------
 3. ARCHITECTURE AND SOURCE FILES (CURRENT STATE)
 --------------------------------------------------------------------------------
 src/main.cpp          Entry point, GLFW window/callbacks, main loop, CLI parsing,
                       F12 -> saveFbo, --selftest, --shots.
-src/app.h / app.cpp   App shell: Renderer, Audio, Input, Sim; Title/Night/
-                      DayAfter dispatch (syncScreenFromSim), particles/toasts,
-                      fades, F1 help overlay, global music toggle, quit on
-                      Title ESC, mouse-start on Title.
+src/app.h / app.cpp   App shell: Renderer, Audio, Input, Sim; Title/Story/
+                      Night/DayAfter dispatch (syncScreenFromSim), particles/
+                      toasts (hidden on narrative screens), fades, story modal
+                      input handling, F1 help overlay, global music toggle, quit
+                      on Title ESC, mouse-start on Title -> Story.
 src/sim.h / sim.cpp   GAME CORE: textures, map/walls, player, guest AI, contact
-                      menu, higher-card mini-game, payment phases, PSY alarm,
-                      escape, Day-After, career paths, upgrades, HUD/world/
-                      title/day-after drawing.
+                      menu, heads-up Hold'em poker (house-dealer manual deal,
+                      7-card evaluator, misdeal penalties), budget/rake
+                      settlement (no payment panel; no random PSY alarm),
+                      escape, Day-After, career paths (Underground/Salony),
+                      upgrades (dealerManual), story data/pages/dialogues/
+                      phone-call/SMS builders, venue roles/tints, HUD/world/
+                      title/story/day-after/poker drawing.
 src/core.h            Color, palette, Rng (xorshift64), Rect, clampf/lerpf/ease,
                       fmtMoney.
 src/render.h / .cpp   OpenGL 3.3 core renderer: 480x270 FBO, integer scaling,
-                      GL_NEAREST atlases/text, text (font3 small, font5 big),
+                      GL_NEAREST atlases/text, UTF-8 decode + text (font3
+                      small 4x8 cell, font5 big 8x8 cell) with 105 glyph slots
+                      incl. Polish uppercase + ellipsis,
                       primitives, saveFbo, quadRot() for 90-degree rotated
                       texture regions. Unsupported glyphs map to '?'.
 src/tmx.h / .cpp      Minimal Tiled .tmx/.tsx XML parser/loader: external
@@ -167,9 +248,11 @@ src/audio.h / .cpp    Procedural ALSA audio: SFX + music loop, no external
                       files; setMuted/startMuted, musicWanted/setMusicWanted.
 src/png.h / .cpp      Minimal PNG loader/writer (RGB/RGBA, non-interlaced only).
 src/gl.h              OpenGL + GLFW includes (no external loader).
-src/selftest.{h,cpp}  102 headless checks (hidden GLFW window).
-src/gen/font_data.h   Generated font data (tools/gen_assets.py).
-tools/gen_assets.py, pixelfont.py, pixcanvas.py, art_*.py — asset generators.
+src/selftest.{h,cpp}  177 headless checks (hidden GLFW window).
+src/gen/font_data.h   Generated font data (tools/gen_assets.py) with Polish/
+                      ellipsis advances.
+tools/gen_assets.py, pixelfont.py, pixcanvas.py, art_*.py — asset generators
+                      (pixelfont.py holds 95 ASCII + 9 Polish + ellipsis glyphs).
 tools/playthrough.py  Live XTest playthrough test (make live).
 Makefile              Targets: all, run, selftest, shots, live, clean, assets.
 .gitignore            tools/__pycache__/, build/live/, *.pyc.
@@ -184,10 +267,26 @@ explicit per-screen calls. Keep syncScreenFromSim() in the loop.
 --------------------------------------------------------------------------------
 4.1 Title screen
 - "HOUSE EDGE" logo/player sprite and instructions. ENTER / KP_ENTER / SPACE
-  or any left mouse click starts the night. ESC quits. F1 opens help. M toggles
-  music. --mute starts muted.
+  or any left mouse click opens the opening Story. ESC quits. F1 opens help.
+  M toggles music. --mute starts muted.
 
-4.2 Night (gameplay screen)
+4.2 Story flow (Polish, source Prompts/Story.txt)
+- Title -> opening Story modal: exact Karta 2 prologue paragraphs (Story.txt
+  lines 68-90, byte-for-byte including the U+2026 ellipsis) followed by the
+  Karta 1 house-party intro (Kuba, flat, cards from Miriam, Jonas/Dmitrij).
+- Story pages advance with ENTER / SPACE / click; ESC skips or dismisses.
+  The story modal blocks gameplay and Day-After input. A Story screen also
+  appears before each path venue: Underground intro (Dmitrij/Peter/Christopher)
+  or Salony intro (Jonas/Ken/Margaret).
+- House Night ends -> Day-After opens with a phone-call Story from Jonas or
+  Dmitrij (chosen by chooseCaller(): guest winnings + favor * 15; Jonas invites
+  to Salony, Dmitrij to Underground; tie -> Jonas). Dismissing it reveals path
+  selection. ENTER on a selected path shows the path-intro Story once, then
+  starts the venue Night.
+- Successful venue Night -> Day-After opens with an anonymous SMS Story.
+  During Night, table dialogue boxes cycle story-revealing lines.
+
+4.3 Night (gameplay screen)
 - Game time: 20:00 -> 04:00 (480 game minutes) at timeScale = 4.5 game
   minutes per real second. At 04:00 forced evacuation begins; if still inside
   at 05:00, the police catch the player: night fails, cash halved.
@@ -206,61 +305,80 @@ explicit per-screen calls. Keep syncScreenFromSim() in the loop.
   table; they wander, sit at those map seat anchors, drink, and flee during
   alarms. Intoxication decays with fractional accumulator soberAcc. Guests
   are respawned with fresh stats each night.
+- Starting table budget is $100 (kStartBudget); HUD shows BUDŻET, REP, time,
+  venue and phase bar.
+- Story venue roles: house npc[4]=Jonas, npc[1]=Dmitrij; Underground
+  npc[4]=Dmitrij, npc[0]=Peter, npc[2]=Christopher; Salony npc[4]=Jonas,
+  npc[1]=Ken, npc[2]=Margaret; remaining Tiled NPCs are generic extras.
+  Venue label/tint changes per path; interaction menu shows guest story name
+  and description.
 - Interaction (E) near a guest opens the CONTACT menu (movement frozen):
     1. NAPOJ (drink) — costs the house $5; raises guest intox, lowers resist,
        raises trust. Fails with a toast if cash < 5; menu stays open.
-    2. ZAPROPOZUJ GRE — higher-card mini-game. Guest must be willing
-       (resist < 65 or intox > 30 or ego > 70) and have cash > 0. Ante is
-       min(guest.cash, 10) deducted from the guest. Cards 2..14 (2-9,T,J,Q,K,A)
-       are revealed after 1 s. Win: pot minus 20% house rake goes to cash;
-       loss: pot goes to guest's cash (capped by player cash); tie: ante
-       refunded. Starting the game closes the menu; finishing (ENTER/SPACE/ESC)
-       opens the payment panel.
+    2. ZAPROPOZUJ GRE — main poker game: heads-up Hold'em, player is the
+       house/dealer. Guest must be willing (resist < 65 or intox > 30 or
+       ego > 70) and have cash >= $2; house needs budget >= $2. Ante =
+       min(10, guest.cash, cash), posted by both into pot = 2*ante.
+       Player deals in 10 steps: 1 guest card, 2 house card, 1 guest card,
+       2 house card, B burn, 3 flop (3 cards), B burn, 3 turn (1 card),
+       B burn, 3 river (1 card). Wrong key = mistake: fine $5 ($2 with
+       dealerManual), guest trust -10, no card dealt; 3 mistakes void the
+       hand. After the river both 7-card hands are evaluated (best 5 of 7)
+       and revealed. Rake = max(1, pot/5) (x1.5 with rakeMagnet, capped at
+       pot) is ALWAYS credited to the house budget; house win gets remaining
+       pot (net +ante), tie splits remaining, loss/void gives remaining pot
+       to guest (house loses net ante-rake but still gains prowizja).
+       Starting the game closes the menu. ENTER/SPACE/ESC closes the result.
+       Poker results and free drinks update Jonas/Dmitrij favor/winnings for
+       the Day-After caller choice.
     3. ODEJDZ — closes the menu. ESC also closes.
-- Payment panel (C): after a mini-game, offerPayment() chooses a phase from
-  accumulated cash: <300 phase 1 Rake, >=300 phase 2 Cash-to-bank, >=800
-  phase 3 BLIK/transfer/crypto, >=1500 phase 4 loot/credit. Amount =
-  phase base (25/60/140/300) + salTrust/2; rakeMagnet multiplies by 1.5.
-  C collects from anywhere while payOpen, adds cash/rep, toasts, closes panel.
-- Incidents: every 18-32 s there is a 35% chance (unless jammer owned) of a
-  "PSY!" police alarm; guests flee for 7 s and the room panics.
+- No PSY alert: the old random police alarm is removed; only the 04:00
+  forced evacuation makes guests flee. No payment panel: rake is settled
+  directly per poker hand (no C/collect).
 - Escape (X): closes any modal and sets escapeTriggered; a centered banner
   shows "EWAKUACJA - DO DRZWI!" and bag weight %. Player runs to the doors in
   the bottom-right; when the player hitbox intersects doors, endNight(true)
-  succeeds and transitions to Day-After. Bag weight = cash-based 0..1 and
-  slows the player. Staying inside past 05:00 = endNight(false) (failure).
-- HUD: top bar with time, cash, reputation; phase progress bar (cash/1500)
+  succeeds and transitions to Day-After (opening the phone-call Story after a
+  house night or anonymous SMS after a successful path night). Bag weight =
+  cash-based 0..1 and slows the player. Staying inside past 05:00 =
+  endNight(false) (failure).
+- HUD: top bar with time, BUDŻET (cash), reputation; phase progress bar (cash/1500)
   with dark backing; bottom control hint strip with dark backing. Toasts stack
   top-right; help overlay dims/blocks the game.
 
-4.3 Day-After (meta-progression)
-- Summary: cash earned that night, reputation; failed nights flag the result
+4.4 Day-After (meta-progression)
+- Summary: BUDŻET after the night, reputation; failed nights flag the result
   and apply the half-cash penalty in endNight(false).
-- Career path: 1 = Underground (street), 2 = Prestige (salons). Must be chosen
-  before ENTER starts the next night.
+- Career path: 1 = Underground (street/garage), 2 = Salony (Prestige).
+  Must be chosen before ENTER starts the next night. Day-After opens with a
+  phone-call Story modal after a house night or SMS after a successful path
+  night; ESC dismisses it. Selecting a path and pressing ENTER plays the
+  path-intro Story once before starting the venue Night.
 - Upgrades:
     1. WIEKSZY PLECAK  $300 — reduces bag weight effect (hasBackpack)
-    2. MAGNES DO STOLA $500 — +50% payment (rakeMagnet)
-    3. ZAGLUSZACZ WI-FI $700 — no police alarm chance (jammer)
+    2. MAGNES DO STOŁU $500 — +50% prowizja/rake (rakeMagnet)
+    3. PORADNIK DEALERA $700 — misdeal fines reduced $5 -> $2 (dealerManual)
   Bought with 1/2/3 or K (K quick-buys the first unowned upgrade that is
   affordable; toasts if none affordable or everything owned).
 - ENTER (with a path selected) starts the next night: resets night state,
   respawns player at kSpawnX/kSpawnY, refreshes guests, carries over cash,
   rep, path, and upgrades.
-- All text is Polish, uppercase, ASCII only (font3 only supports a subset:
-  no brackets, quotes, underscores; font5 supports ASCII 32..126).
+- Text is Polish/uppercase rendered through the extended atlas: 95 ASCII +
+  uppercase Polish (ĄĆĘŁŃÓŚŹŻ with diacritics, lowercase maps to uppercase
+  slots) + ellipsis. Still avoid unsupported symbols; unknown glyphs map '?'.
 
-4.4 Controls
+4.5 Controls
     WASD / arrows — move
     E              — contact guest (nearby)
-    1 / 2 / 3      — menu option / career path / buy upgrade
-    ENTER / SPACE  — confirm, finish mini-game, next night
-    C              — collect payment (when payment panel is open)
+    1 / 2 / 3      — menu option / poker deal (1 guest, 2 house, 3 board) / career path / buy upgrade
+    B              — poker burn card
+    ENTER / SPACE  — confirm, close poker result, advance story, next night
     X              — trigger evacuation (X closes modals first)
     M              — music on/off
     F1             — help overlay (ESC/ENTER/SPACE closes)
     F12            — save PNG screenshot (shot_%04d.png) to --shotdir
-    ESC            — close menu/help; quit only on Title screen
+    Click          — advance story / mouse-start on Title
+    ESC            — skip/dismiss story, close menu/help; quit on Title
 
 --------------------------------------------------------------------------------
 5. BUILD ORDER (PER GDD, STEP BY STEP)
@@ -268,11 +386,18 @@ explicit per-screen calls. Keep syncScreenFromSim() in the loop.
 Step 1 — DONE: OpenGL window, GL_NEAREST textures, animated player spritesheet, WASD.
 Step 2 — DONE: tile map (floor/walls), 1 card table with collision.
 Step 3 — DONE: guests at the table, E interaction (drink / game / leave), Cash | Risk.
-Step 4 — DONE: 4-phase payment system, higher-card mini-game.
-Step 5 — DONE: walking guest AI, 20:00 -> 04:00 time bar, alarm evacuation, run to doors.
-Step 6 — DONE (partial): Day-After screen, Underground/Prestige paths, incidents
-         (PSY alarm), procedural audio. Missing full .ogg/.wav audio and
-         wall-muffling filters.
+Step 4 — DONE: budget/rake system (old payment panel removed), main
+         house-dealer Hold'em poker with manual dealing and misdeal penalties.
+Step 5 — DONE: walking guest AI, 20:00 -> 04:00 time bar, escape evacuation, run to doors.
+Step 6 — DONE (partial): Day-After screen, Underground/Salony paths,
+         procedural audio. Incidents are dormant placeholders (PSY alarm
+         removed). Missing full .ogg/.wav audio and wall-muffling filters.
+Step 7 — DONE: Polish story from Prompts/Story.txt, Tiled map runtime loading,
+         story modals/phone-call/SMS/path intros/table dialogues, venue roles,
+         extended Polish font/UTF-8 rendering, updated tests and screenshots.
+Step 8 — DONE: $100 budget, always-credited prowizja/rake, PSY alert removed,
+         main house-dealer poker game (manual 10-step Hold'em deal, mistakes
+         punished, 7-card evaluator), dealerManual upgrade, tests/screenshots.
 
 --------------------------------------------------------------------------------
 6. ASSETS (assets/)
@@ -305,20 +430,23 @@ are English; if renaming to GDD, update paths in Sim::loadTextures().
 - Audio: currently procedural only (no .ogg/.wav files). GDD asks for .ogg
   music and .wav SFX plus wall-muffling filters.
 - More random incidents (GDD lists 16: corner death, extortion, firecracker,
-  mathematician, etc.; currently only PSY alarm).
-- Full payment phases 3 (BLIK/transfer/crypto — digital trail) and 4
-  (loot/credit — bag weight during escape, pawnshop) mechanics beyond names.
-- Two career paths should have distinct mechanics (Underground: drug modifiers,
-  brawl; Prestige: style bar, police). Currently mostly cosmetic/name only.
+  mathematician, etc.; currently none active — PSY alarm was removed and
+  incident fields are dormant placeholders).
+- Deeper meta-progression beyond the 3 upgrades and per-hand rake (e.g.
+  future cash-out / banking mechanics) if desired; old payment phases and
+  C-collect panel were removed in the poker pass.
+- Two career paths have distinct story intros, NPC roles, venue labels/tints
+  and dialogues, but should get distinct mechanics (Underground: drug
+  modifiers, brawl; Salony: style bar, police).
 - More guests / crowd (~30 in GDD; currently 7 Tiled NPCs).
-- Path choice does not yet change gameplay modifiers.
-- STORY IS NOT IMPLEMENTED YET. The user will supply a story .txt in
-  Prompts/ later; do not invent/implement story content before it arrives.
-  Codebase is ready for it: Tiled map/objects are loaded and named layers
-  (floor, meble, npcty, decale) / tilesets are available for NPCs/props;
-  spawn/table/doors/guest anchors are derived from the map. When the story
-  file arrives, read it, map scenes/NPC roles to guest/map data, and add
-  narrative hooks via Sim/App without breaking the map loader or tests.
+- Path choice does not yet change core gameplay modifiers beyond story/
+  presentation.
+- Story implementation covers the full current flow from Prompts/Story.txt
+  (prologue exact; remaining scenes adapted in Polish, Karta 1 house intro,
+  Jonas/Dmitrij phone call, path intros, table dialogues, SMS). Potential
+  future work: additional story branches/endings, more Karta content if the
+  user extends Story.txt, and per-path campaign progression. Prompts/Story.txt
+  remains the authoritative source; do not contradict it when extending.
 
 --------------------------------------------------------------------------------
 8. NOTES / GOTCHAS FOR THE NEXT AI
@@ -333,8 +461,12 @@ are English; if renaming to GDD, update paths in Sim::loadTextures().
   selftest/shots helpers, tap() sets pressed+down for one update then clears.
 - Sim holds references to Renderer, Audio, Input; App communication via
   std::function onToast. App::syncScreenFromSim() must be called after updates.
-- Keep all in-game strings ASCII-only; check font3 glyph coverage (it lacks
-  `[` `]`, quotes, `_`). Use font5 for big text.
+- In-game strings are UTF-8 Polish. Font atlas covers 95 ASCII + uppercase
+  Polish (ĄĆĘŁŃÓŚŹŻ diacritics) + ellipsis; lowercase Polish is uppercased
+  at draw time. Avoid symbols outside that set (no `[` `]`, quotes, `_`);
+  unsupported glyphs render as '?'. font3 glyph cells are 4x8 (accent rows
+  0-1, body rows 2-6, ogonek row 7) and shifted up 2px at draw time; font5
+  cells are 8x8. Use font5 for big text. Story text can use ….
 - Screenshots: use F12 / --shots. External root-window capture (ImageMagick
   `import -window root`) does not work in this environment.
 - THIS ENVIRONMENT IS WAYLAND/HYPRLAND: GLFW launches on Wayland by default,
@@ -345,7 +477,9 @@ are English; if renaming to GDD, update paths in Sim::loadTextures().
 - The live test uses hardcoded timings that assume default game speed; if you
   change timeScale, pSpeed, or map distances, re-check tools/playthrough.py.
   Current doors on the right wall are reached by the existing d 4.6s / s 1.0s
-  sequence without changing timings.
+  sequence without changing timings. playthrough.py also taps ESC to skip
+  story modals and dismiss the Day-After phone call before pressing 1; keep
+  story modal blocking in sync with that script.
 - `make assets` rewrites tracked .pyc files under tools/__pycache__; restore
   them if you want a clean git diff.
 - Tiled gotchas:
@@ -358,11 +492,15 @@ are English; if renaming to GDD, update paths in Sim::loadTextures().
       (non-interlaced). Keep JPEG originals alongside PNGs for reference.
     * Decal rendering uses Renderer::quadRot() with destination bounds swapped
       for 90/270 turns; don't replace with plain quad().
+- Poker input detail: startMiniGame() is triggered by the contact menu's 2
+  key in the same frame; pokerRunningAtFrameStart prevents that key from also
+  being interpreted as the first deal action. Keep that guard when editing
+  updateNight().
 - Full verification before finishing any change:
     make
-    ./build/app --selftest            # expect 102 checks, 0 failures
-    make shots                        # 9 deterministic screenshots (seed 1)
-    DISPLAY=:0 make live              # expect 13 checks, 0 failures
+    ./build/app --selftest            # expect 177 checks, 0 failures
+    make shots                        # 15 deterministic screenshots (seed 1)
+    DISPLAY=:0 make live              # expect 16 checks, 0 failures
   then update this briefing.
 
 ================================================================================

@@ -30,6 +30,10 @@ static constexpr float kMidnightMin = 24.f * 60.f;
 static constexpr float kSpawnX = 303.667f;
 static constexpr float kSpawnY = 132.667f;
 
+// Starting table bankroll. The player is the house, so losses are paid from
+// this budget while the rake (prowizja) is always collected.
+static constexpr int kStartBudget = 100;
+
 struct Rectf {
     float x = 0, y = 0, w = 0, h = 0;
     bool contains(float px, float py) const {
@@ -58,6 +62,8 @@ struct LootItem {
     bool stolen = false;
 };
 
+enum class StoryRole { Extra = 0, Jonas, Dmitrij, Peter, Christopher, Ken, Margaret };
+
 struct Guest {
     float x = 0, y = 0;
     float vx = 0, vy = 0;
@@ -66,6 +72,9 @@ struct Guest {
     float homeX = 0, homeY = 0;   // wander anchor (sprite center)
     float seatX = 0, seatY = 0;   // table seat anchor (sprite center, from Tiled NPC object)
     int sprite = 0;               // 0..2 -> npc_1/npc_2/npc_3_base.png from Tiled tileset
+    StoryRole storyRole = StoryRole::Extra;
+    std::string storyName;        // named story character shown in contact menu
+    std::string storyDesc;        // short story description
     // attributes (0-100)
     int resist = 50;
     int intox = 0;
@@ -101,6 +110,22 @@ struct NpcSpawn {
     std::string source;
 };
 
+// Narrative pages (prologue, house party, path intros, phone call, SMS).
+struct StoryLine {
+    std::string text;
+    Color color = pal::cream;
+    bool big = false;
+};
+struct StoryPage {
+    std::string chapter;
+    std::vector<StoryLine> lines;
+    Color accent = pal::gold;
+};
+struct StoryDialogue {
+    std::string speaker;
+    std::string text;
+};
+
 class Sim {
 public:
     Renderer& r;
@@ -112,7 +137,7 @@ public:
     Rng fxRng{0x9E3779B9C0FFEEULL};
 
     // screens
-    enum class Screen { Title, Night, DayAfter };
+    enum class Screen { Title, Story, Night, DayAfter };
     Screen screen = Screen::Title;
 
     // --- shared textures (loaded once) ---
@@ -130,7 +155,7 @@ public:
     bool nightEnded = false;
     bool nightFailed = false;
 
-    int cash = 0;          // physical cash on hand
+    int cash = kStartBudget;  // table bankroll / physical cash on hand
     int rep = 0;           // general reputation
     int streetRep = 0;     // Underground respect
     int salonRep = 0;      // Prestige status
@@ -159,6 +184,28 @@ public:
     enum class Path { None, Underground, Prestige };
     Path path = Path::None;
 
+    // --- story / narrative state (Karta 1 + Karta 2 prologue) ---
+    std::vector<StoryPage> storyPages;
+    int storyPage = 0;
+    enum class StoryNext { None, FirstNight, PathNight };
+    StoryNext storyNext = StoryNext::None;
+    bool pathIntroShown = false;
+    bool houseCallShown = false;
+    bool smsShown = false;
+    bool dayStoryActive = false;
+    std::vector<StoryPage> dayStoryPages;
+    int dayStoryPage = 0;
+    Color dayStoryAccent = pal::gold;
+    int nightVenue = 0;        // 0 = domówka, 1 = garaż, 2 = gala
+    int lastCallerRole = 0;    // StoryRole::Jonas or StoryRole::Dmitrij
+    int jonasFavor = 0, dmitrijFavor = 0;
+    int jonasWon = 0, dmitrijWon = 0;
+    std::vector<StoryDialogue> tableDialogues;
+    int dialogueIdx = 0;
+    float dialogueTimer = 0.f;
+    float dialogueShowT = 0.f;
+    std::string dialogueSpeaker, dialogueText;
+
     // player
     float px = kSpawnX, py = kSpawnY;   // world pos (top-left of 32x32 sprite)
     float pSpeed = 96.f;
@@ -167,8 +214,8 @@ public:
     float pAnim = 0.f;
     float bagWeight = 0.f;          // 0..1, slows movement (cash + loot)
     bool hasBackpack = false;       // upgrade: smaller bag weight
-    bool rakeMagnet = false;        // upgrade: bigger rake
-    bool jammer = false;            // upgrade: police/insta jammer
+    bool rakeMagnet = false;        // upgrade: +50% rake
+    bool dealerManual = false;      // upgrade: smaller misdeal fines
     bool hasTerminal = false;       // upgrade: straw-man terminal
     bool hasFakeBottles = false;    // upgrade: fake bottles
     bool hasBarman = false;         // crew: barman
@@ -200,34 +247,36 @@ public:
     bool interactOpen = false;
     int interactSel = 0;  // 0..5
 
-    // mini-games
-    enum class MiniType { HigherCard, SocialBet, Cups, Roulette };
-    MiniType selectedGame = MiniType::HigherCard;
+    // Poker (main mini-game): the player is the house / dealer.
+    // Cards are encoded as (rank << 2) | suit; rank 2..14, suit 0..3.
+    static constexpr int kPokerDealSteps = 10;
+    enum class PokerAction { House, Guest, Board, Burn };
     bool miniActive = false;
-    MiniType miniType = MiniType::HigherCard;
     int miniGuest = -1;
     int miniPot = 0;
-    int miniPlayerCard = 0;
-    int miniGuestCard = 0;
+    int pokerDeck[52]{};
+    int pokerDeckPos = 0;
+    int pokerHouseCards[2]{};
+    int pokerGuestCards[2]{};
+    int pokerBoardCards[5]{};
+    int pokerBoardCount = 0;
+    int pokerDealStep = 0;
+    int pokerMistakes = 0;
+    int pokerBurnCount = 0;
+    int pokerAnte = 0;
+    int pokerRake = 0;
+    int pokerStartCash = 0;
+    int pokerNet = 0;
     bool miniRevealed = false;
-    int miniResult = 0;  // -1 przegrana, 0 remis, 1 wygrana
+    int miniResult = 0;  // 1 house wins, 0 tie, -1 guest wins, -2 void/misdeal
     float miniT = 0.f;
-    int miniPick = -1;
-    int miniStage = 0;
-    bool miniCheatQueued = false;
-    bool miniCheatUsed = false;
-    bool miniCheatCaught = false;
-    std::string miniDesc;
+    float pokerErrorT = 0.f;
+    int pokerHouseScore = 0;
+    int pokerGuestScore = 0;
     std::string miniResultText;
-    int miniWinner = 0;  // for social bet
-    int payGuest = -1;   // guest linked to the current payment offer
+    int lastRake = 0;
 
-    // payment phase offer
-    bool payOpen = false;
-    int payPhase = 1;   // 1=rake,2=gotowka,3=BLIK,4=fanty/kreska
-    int payAmount = 0;
-
-    // incidents
+    // incidents (future system; PSY alert disabled for now)
     enum class Incident {
         None,
         LeftParty, CornerDeath, Thugs, NoGoods, Firecracker, HotLoot, Strobe, Fight,
@@ -235,8 +284,6 @@ public:
         GoldenMinute
     };
     float incidentT = 0.f;
-    bool policeShout = false;
-    float shoutT = 0.f;
     Incident activeIncident = Incident::None;
     Incident lastIncident = Incident::None;
     int incidentGuest = -1;
@@ -273,6 +320,29 @@ public:
     void startNight();
     void resetCampaign();
 
+    // narrative / story scenes
+    void beginOpeningStory();
+    void beginPathStory();
+    void updateStory(float dt);
+    void advanceStory();
+    void skipStory();
+    void finishStory();
+    void drawStory();
+    void drawStoryPage(const StoryPage& page, int pageIdx, int pageCount, const std::string& hint,
+                       Color accent, bool modal);
+    void beginDayStory();
+    void advanceDayStory();
+    void drawDayStory();
+    void updateDialogue(float dt);
+    void drawDialogue();
+    void assignStoryRoles();
+    void setupVenueDialogues();
+    void buildPhoneCallPages(int callerRole, std::vector<StoryPage>& out, Color& accent);
+    void buildSmsPages(Path p, std::vector<StoryPage>& out, Color& accent);
+    int chooseCaller() const;
+    std::string venueLabel() const;
+    std::string guestStoryName(const Guest& g) const;
+
     void update(float dt);
     void updateNight(float dt);
     void updateDayAfter(float dt);
@@ -295,14 +365,14 @@ public:
     void crowdHype();
     bool canGuestPlay(const Guest& g) const;
     void startMiniGame(int g);
-    void startMiniGameWithType(int g, MiniType t);
     void updateMini(float dt);
     void finishMini();
-    bool cheatAttempt(Guest& g, const char* what);
-    void collectPayment();
-    void collectLoot();
-    void giveCredit();
-    void offerPayment();
+    PokerAction pokerExpectedAction() const;
+    void pokerDealCard();
+    void pokerMistake();
+    void settlePoker(bool voided);
+    int evaluatePokerCards(const int* cards, int n) const;
+    std::string pokerHandName(int score) const;
     void triggerEscape();
     void endNight(bool success);
 

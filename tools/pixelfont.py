@@ -138,24 +138,65 @@ F3_GLYPHS = {
     '<': ["..#", ".#.", "#..", ".#.", "..#"],
 }
 
+# Polish uppercase glyphs + ellipsis (extra atlas slots 95..104). Lowercase
+# Polish is uppercased at draw time, matching the existing ASCII behaviour.
+POLISH_CODES = [0x104, 0x106, 0x118, 0x141, 0x143, 0x0D3, 0x15A, 0x179, 0x17B, 0x2026]
+
+F5_POLISH = {
+    'Ą': [".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#", "...##"],
+    'Ć': ["..#..", ".....", ".###.", "#...#", "#....", "#....", "#...#", ".###."],
+    'Ę': ["#####", "#....", "#....", "####.", "#....", "#....", "#####", "..##."],
+    'Ł': ["#....", "#....", "#..#.", "#.#..", "##...", "#....", "#####", "....."],
+    'Ń': ["..#..", ".....", "#...#", "##..#", "#.#.#", "#..##", "#...#", "#...#"],
+    'Ó': ["..#..", ".....", ".###.", "#...#", "#...#", "#...#", "#...#", ".###."],
+    'Ś': ["..#..", ".....", ".####", "#....", ".###.", "....#", "....#", "####."],
+    'Ź': ["..#..", ".....", "#####", "....#", "...#.", "..#..", ".#...", "#####"],
+    'Ż': ["..#..", ".....", "#####", "....#", "...#.", "..#..", ".#...", "#####"],
+    '…': [".....", ".....", ".....", ".....", ".....", ".....", "#.#.#"],
+}
+
+# F3 accented glyphs occupy the full 8px row: row 0 accent, row 1 blank,
+# rows 2..6 the 5px body (same vertical placement as ASCII via top_pad=2),
+# row 7 optional ogonek. This keeps accents visibly separated from the body.
+F3_POLISH = {
+    'Ą': ["...", "...", "#.#", "#.#", "###", "#.#", "#.#", "..#"],
+    'Ć': ["..#", "...", ".##", "#..", "#..", "#..", ".##", "..."],
+    'Ę': ["...", "...", "###", "#..", "##.", "#..", "###", ".#."],
+    'Ł': ["...", "...", "#..", "#..", "#.#", "##.", "###", "..."],
+    'Ń': ["..#", "...", "#.#", "##.", "#.#", ".##", "#.#", "..."],
+    'Ó': ["..#", "...", "###", "#.#", "#.#", "#.#", "###", "..."],
+    'Ś': ["..#", "...", ".##", "#..", ".#.", "..#", "##.", "..."],
+    'Ź': ["..#", "...", "###", "..#", ".#.", "#..", "###", "..."],
+    'Ż': [".#.", "...", "###", "..#", ".#.", "#..", "###", "..."],
+    '…': ["...", "...", "...", "...", "...", "...", "#.#", "..."],
+}
 
 class Font:
-    def __init__(self, name, glyphs, height, cell_w, cell_h, cols=16, min_adv=3, fixed_adv=None):
+    def __init__(self, name, glyphs, height, cell_w, cell_h, cols=16, min_adv=3, fixed_adv=None, polish=None, top_pad=0):
         self.name = name
+        self.top_pad = top_pad
         self.height = height
         self.cell_w = cell_w
         self.cell_h = cell_h
         self.cols = cols
         self.first = 32
-        self.count = 95
+        self.codes = list(range(self.first, self.first + 95)) + POLISH_CODES
+        self.count = len(self.codes)
+        self.polish = polish or {}
         # Normalise glyphs: trim blank columns, record widths.
         self.glyphs = {}
         self.adv = {}
-        for code in range(self.first, self.first + self.count):
+        for code in self.codes:
             ch = chr(code)
             key = ch.upper() if ch.upper() in glyphs and ch != 'x' else ch
-            rows = glyphs.get(key)
-            if rows is None:
+            if key in glyphs:
+                rows = glyphs.get(key)
+                if self.top_pad:
+                    width = max(len(r) for r in rows)
+                    rows = ["." * width for _ in range(self.top_pad)] + [r.ljust(width, '.') for r in rows]
+            elif ch in self.polish:
+                rows = self.polish[ch]
+            else:
                 rows = glyphs.get('?')
             width = max(len(r) for r in rows)
             rows = [r.ljust(width, '.') for r in rows]
@@ -174,11 +215,22 @@ class Font:
             else:
                 self.adv[code] = max(w + 1, min_adv) if w > 0 else 3
 
+    def slot_of(self, code):
+        lower_map = {0x105: 0x104, 0x107: 0x106, 0x119: 0x118, 0x142: 0x141,
+                     0x144: 0x143, 0xF3: 0xD3, 0x15B: 0x15A, 0x17A: 0x179,
+                     0x17C: 0x17B}
+        if 97 <= code <= 122:
+            code -= 32
+        code = lower_map.get(code, code)
+        if code in self.codes:
+            return self.codes.index(code)
+        return self.codes.index(ord('?'))
+
     def glyph(self, ch):
-        code = ord(ch.upper()) if ('a' <= ch <= 'z') else ord(ch)
-        if code < self.first or code >= self.first + self.count:
-            code = ord('?')
-        return self.glyphs[code], self.adv[code]
+        code = ord(ch)
+        slot = self.slot_of(code)
+        c = self.codes[slot]
+        return self.glyphs[c], self.adv[c]
 
     def width(self, s, scale=1, spacing=0):
         w = 0
@@ -197,7 +249,7 @@ class Font:
         w, h = self.atlas_size()
         cv = Canvas(w, h)
         for idx in range(self.count):
-            rows, _ = self.glyphs[self.first + idx], None
+            rows = self.glyphs[self.codes[idx]]
             cx = (idx % self.cols) * self.cell_w
             cy = (idx // self.cols) * self.cell_h
             for y, row in enumerate(rows):
@@ -207,8 +259,8 @@ class Font:
         cv.save(path)
 
 
-FONT5 = Font('f5', F5_GLYPHS, 7, 8, 8, cols=16, min_adv=3)
-FONT3 = Font('f3', F3_GLYPHS, 5, 4, 6, cols=16, min_adv=4, fixed_adv=4)
+FONT5 = Font('f5', F5_GLYPHS, 8, 8, 8, cols=16, min_adv=3, polish=F5_POLISH)
+FONT3 = Font('f3', F3_GLYPHS, 8, 4, 8, cols=16, min_adv=4, fixed_adv=4, polish=F3_POLISH, top_pad=2)
 
 # 1px vertical separation tweaks for tiny glyphs in 5x7 font (per-char advance override)
 FONT5.adv[ord('.')] = 2
@@ -264,7 +316,7 @@ def export_header(path):
     lines = ["// Auto-generated by tools/pixelfont.py - do not edit by hand.", "#pragma once", ""]
     for f in (FONT5, FONT3):
         name = f"kFont{f.name[1:]}Adv"
-        advs = ", ".join(str(f.adv[f.first + i]) for i in range(f.count))
+        advs = ", ".join(str(f.adv[f.codes[i]]) for i in range(f.count))
         lines.append(f"static const unsigned char {name}[{f.count}] = {{ {advs} }};")
     lines.append("")
     with open(path, 'w') as fh:

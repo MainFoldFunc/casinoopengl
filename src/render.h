@@ -67,7 +67,7 @@ private:
     void flush();
     void bindTex(const Texture& t);
     void pushQuad(const Texture& t, float x, float y, float w, float h, float u0, float v0, float u1, float v1, Color c);
-    void glyph(FontId f, char ch, float x, float y, Color c, float scale);
+    void glyph(FontId f, uint32_t cp, float x, float y, Color c, float scale);
     void setProj(bool fbo);
 
     struct Vtx {

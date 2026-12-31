@@ -8,10 +8,11 @@ child), focuses the window, injects real key/mouse events via libXtst and saves
 in-game F12 screenshots at every stage.  It verifies that each stage renders a
 different frame and that the whole loop works:
 
-    title -> night -> movement -> help -> contact menu -> mini-game ->
-    payment -> escape -> walk to doors -> day-after -> path -> next night
+    title -> opening story -> night -> movement -> help -> contact menu ->
+    poker (house dealer deal) -> result -> escape -> walk to doors ->
+    phone-call story -> day-after -> path -> path story -> venue night
 
-and a second short run verifies that a mouse click on the title starts a night.
+and a second short run verifies that a mouse click on the title starts the story.
 
 Requirements: Python 3 (ctypes only), libX11.so.6, libXtst.so.6, an X11 display
 (or XWayland) reachable through $DISPLAY.  Exit code 0 = all stages verified.
@@ -285,8 +286,9 @@ class LiveTest:
             drv.focus(w)
             time.sleep(1.1)  # let the boot fade finish
 
-            names = ["title", "night", "moved", "help", "interact", "mini",
-                     "pay", "escape", "dayafter", "dayafter_path", "night2"]
+            names = ["title", "story", "night", "moved", "help", "interact", "mini",
+                     "poker_result", "escape", "call", "dayafter", "dayafter_path",
+                     "path_story", "night2"]
             paths = []
             n = 0
 
@@ -300,6 +302,9 @@ class LiveTest:
             snap("title")
             drv.tap("Return")
             time.sleep(0.35)
+            snap("story")
+            drv.tap("Escape")
+            time.sleep(0.25)
             snap("night")
 
             drv.hold("d", 0.35)
@@ -313,26 +318,35 @@ class LiveTest:
 
             drv.tap("e")
             snap("interact")
-            drv.tap("2")
-            time.sleep(1.25)
+            drv.tap("2")  # start poker from the contact menu
+            time.sleep(0.15)
+            for key in ("1", "2", "1", "2", "b", "3"):  # hole cards + burn + flop
+                drv.tap(key, hold=0.05, after=0.10)
             snap("mini")
+            for key in ("b", "3", "b", "3"):  # burn/turn, burn/river
+                drv.tap(key, hold=0.05, after=0.10)
+            time.sleep(0.15)
+            snap("poker_result")
             drv.tap("Return")
             time.sleep(0.15)
-            snap("pay")
-            drv.tap("c")
-            time.sleep(0.1)
             drv.tap("x")
             time.sleep(0.15)
             snap("escape")
 
             drv.hold("d", 4.6)
             drv.hold("s", 1.0, after=0.25)
+            snap("call")
+            drv.tap("Escape")
+            time.sleep(0.2)
             snap("dayafter")
             drv.tap("1")
             time.sleep(0.15)
             snap("dayafter_path")
             drv.tap("Return")
             time.sleep(0.35)
+            snap("path_story")
+            drv.tap("Escape")
+            time.sleep(0.25)
             snap("night2")
             drv.tap("m")
             time.sleep(0.1)
@@ -341,10 +355,12 @@ class LiveTest:
             for name, path, h in zip(names, paths, hashes):
                 print(f"[{label}] {name:14s} {os.path.basename(path)} sha={h[:10]}")
             adjacent_pairs = [
-                ("title", "night"), ("night", "moved"), ("moved", "help"),
-                ("help", "interact"), ("interact", "mini"), ("mini", "pay"),
-                ("pay", "escape"), ("escape", "dayafter"),
-                ("dayafter", "dayafter_path"), ("dayafter_path", "night2"),
+                ("title", "story"), ("story", "night"), ("night", "moved"),
+                ("moved", "help"), ("help", "interact"), ("interact", "mini"),
+                ("mini", "poker_result"), ("poker_result", "escape"),
+                ("escape", "call"), ("call", "dayafter"),
+                ("dayafter", "dayafter_path"), ("dayafter_path", "path_story"),
+                ("path_story", "night2"),
             ]
             names_hashes = dict(zip(names, hashes))
             for a, b in adjacent_pairs:
@@ -372,7 +388,7 @@ class LiveTest:
             p0 = self.shot(drv, shotdir, 0)
             drv.click(x + ww // 2, y + hh // 2, after=0.35)
             p1 = self.shot(drv, shotdir, 1)
-            checks.append(("mouse click starts night (frame changes)",
+            checks.append(("mouse click starts opening story (frame changes)",
                            self.digest(p0) != self.digest(p1)))
         finally:
             err = self.finish(proc, drv, label)
