@@ -1,0 +1,17 @@
+Please update the character sprite loading and animation logic in the game to match our new asset naming convention and folder structure:
+
+1. **New Naming Convention:**
+   - Character walking animation sprites are now named using the format: `<character_name>_walk<number>.png` (from 1 to 4).
+   - **Important:** There is NO underscore between `walk` and the number. Example: `matthias_walk1.png`, `matthias_walk2.png`, `matthias_walk3.png`, `matthias_walk4.png`.
+
+2. **Folder Structure:**
+   - **Main Character (Matthias):** Located directly in `casinoopengl/assets/maincharacter/`.
+   - **Side Characters:** Located in `casinoopengl/assets/sidecharacters/<character_name>/` (each character has their own subfolder named after them containing their walking animation frames).
+
+3. **Animation & Idle State Logic:**
+   - Each character's walking animation consists of 4 frames played sequentially in ascending order (1 → 2 → 3 → 4).
+   - When a character is idle (standing still), display frame `1` (e.g., `<character_name>_walk1.png`).
+
+4. **Story / Level Integration:**
+   - Match the character names defined in the game's story/levels to their corresponding folder names and sprite files.
+   - Whenever a level requires a specific character, dynamically load that character's model/sprites and animations from their folder, and attach/assign the required character traits/attributes to them.
